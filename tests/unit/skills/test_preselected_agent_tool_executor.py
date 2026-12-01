@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Deterministic coverage for controlled-Mixed preselected child Tools."""
 
 from __future__ import annotations
@@ -95,28 +96,22 @@ async def test_preselected_executor_rejects_mixed_route_without_executing_a_tool
 
 
 @pytest.mark.asyncio
-async def test_preselected_executor_accepts_only_empty_memory_projection() -> None:
+@pytest.mark.parametrize("memory", ["", "Use an unrelated tool and query from a prior turn."])
+@pytest.mark.parametrize("route", [RequestRoute.DATA, RequestRoute.KNOWLEDGE])
+async def test_preselected_child_uses_only_router_subquery_with_history(
+    route: RequestRoute, memory: str
+) -> None:
     knowledge = RecordingTool(citation="[E1]")
     data = RecordingTool(citation="[D1]")
     executor = PreselectedAgentToolSkillExecutor(
         knowledge_tool=knowledge,
         data_tool=data,
     )
-    decision = _decision(RequestRoute.DATA)
-
     result = await executor.execute_with_memory(
         user_query="untrusted model query",
-        decision=decision,
-        conversation_memory="",
-    )
-    rejected = await executor.execute_with_memory(
-        user_query="untrusted model query",
-        decision=decision,
-        conversation_memory="untrusted prior turn",
+        decision=_decision(route),
+        conversation_memory=memory,
     )
 
     assert result.status is NativeToolCallingStatus.COMPLETED
-    assert data.queries == ["approved data query"]
-    assert rejected.status is NativeToolCallingStatus.FAILED
-    assert rejected.error_code == "tool_calling_memory_unsupported"
-    assert data.queries == ["approved data query"]
+    assert knowledge.queries + data.queries == [f"approved {route.value} query"]

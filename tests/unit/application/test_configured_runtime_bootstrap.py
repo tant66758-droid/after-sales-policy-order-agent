@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline coverage for the production-configured runtime composition root."""
 
 from __future__ import annotations
@@ -77,6 +78,14 @@ def _settings(**overrides: object) -> Settings:
         "knowledge_dataset_root": ROOT / "datasets/enterprise_kb/m2c1",
         "db_readonly_password": "unit-db-secret",
         "memory_mode": "disabled",
+        "memory_redis_url": None,
+        "memory_summary_enabled": False,
+        "memory_summary_trigger_tokens": 1_200,
+        "memory_summary_retain_recent_turns": 2,
+        "memory_summary_max_source_tokens": 6_000,
+        "memory_summary_max_summary_tokens": 600,
+        "memory_summary_max_source_chars": 8_000,
+        "memory_summary_max_summary_chars": 2_000,
     }
     values.update(overrides)
     return Settings(**values, _env_file=None)
@@ -553,8 +562,10 @@ async def test_summary_enabled_reuses_native_provider_and_maps_policy() -> None:
         _settings(
             memory_mode="in_memory",
             memory_summary_enabled=True,
-            memory_summary_trigger_turns=5,
+            memory_summary_trigger_tokens=1500,
             memory_summary_retain_recent_turns=2,
+            memory_summary_max_source_tokens=3000,
+            memory_summary_max_summary_tokens=700,
             memory_summary_max_source_chars=1234,
             memory_summary_max_summary_chars=345,
         ),
@@ -566,11 +577,13 @@ async def test_summary_enabled_reuses_native_provider_and_maps_policy() -> None:
     assert isinstance(summarizer, ProviderRollingSummarizer)
     assert summarizer._provider is factories.bundle.native_model  # type: ignore[attr-defined]
     assert (
-        policy.trigger_turns,
+        policy.trigger_tokens,
         policy.retain_recent_turns,
+        policy.max_source_tokens,
+        policy.max_summary_tokens,
         policy.max_source_chars,
         policy.max_summary_chars,
-    ) == (5, 2, 1234, 345)
+    ) == (1500, 2, 3000, 700, 1234, 345)
     await runtime.aclose()
 
 

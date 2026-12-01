@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Unit contracts for bounded, non-executing routing decisions."""
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ def test_router_decision_accepts_only_the_required_subquery_combination(
         {"route": "data", "data_subquery": None, "knowledge_subquery": "should_not_exist"},
         {"route": "mixed", "data_subquery": None},
         {"route": "unsupported", "knowledge_subquery": "cannot_execute"},
+        {"route": "unsupported", "knowledge_subquery": None, "guidance_kind": "unknown"},
+        {"route": "knowledge", "guidance_kind": "help"},
         {"route": "unsupported", "sql": "DELETE FROM products"},
         {"confidence": -0.01},
         {"confidence": 1.01},

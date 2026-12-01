@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Production adapter that reuses the existing Native Tool Calling Runtime."""
 
 from __future__ import annotations
@@ -184,6 +185,7 @@ class PreselectedAgentToolSkillExecutor:
             tool_call_id="server_preselected_tool",
             answer=result.answer,
             citations=result.citations,
+            evidence=result.evidence,
             steps=2,
         )
 
@@ -197,12 +199,7 @@ class PreselectedAgentToolSkillExecutor:
         trace_parent_context: TraceContext | None = None,
         security_context: SecurityContext | None = None,
     ) -> ToolCallingResult:
-        """Accept the disabled-memory projection without discarding real Memory."""
-        if conversation_memory.strip():
-            return _preselected_failure(
-                decision.route,
-                "tool_calling_memory_unsupported",
-            )
+        """The router resolved references; each child uses only its approved subquery."""
         return await self.execute(
             user_query=user_query,
             decision=decision,

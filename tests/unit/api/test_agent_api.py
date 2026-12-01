@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Unit coverage for the stable FastAPI Agent execution boundary."""
 
 from __future__ import annotations
@@ -310,6 +311,7 @@ def test_openapi_exposes_only_reviewed_request_and_response_fields() -> None:
         "skill",
         "answer",
         "citations",
+        "evidence",
         "error_code",
         "memory_context_status",
         "memory_persistence_status",

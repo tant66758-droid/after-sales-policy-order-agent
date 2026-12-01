@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline HTTP acceptance for the production-configured runtime builder."""
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from decision_agent.application.configured_runtime import (
 )
 from decision_agent.config import Environment, Settings
 from decision_agent.context.models import ContextItem
+from decision_agent.demo.web import LocalDemoSecurityContextResolver
 from decision_agent.retrieval.evidence_context import (
     EvidenceContext,
     EvidenceItem,
@@ -59,7 +61,7 @@ def _evidence_context() -> EvidenceContext:
     child = MatchedChild(
         child_id="CHILD-1",
         parent_id="PARENT-1",
-        document_id="DOC-1",
+        document_id="DOC-CS-001",
         content=content,
         upstream_rank=1,
     )
@@ -67,7 +69,7 @@ def _evidence_context() -> EvidenceContext:
         evidence_id="E1",
         final_rank=1,
         parent_id="PARENT-1",
-        document_id="DOC-1",
+        document_id="DOC-CS-001",
         content=content,
         original_content_length=len(content),
         included_content_length=len(content),
@@ -79,7 +81,7 @@ def _evidence_context() -> EvidenceContext:
     reference = EvidenceReference(
         evidence_id="E1",
         parent_id="PARENT-1",
-        document_id="DOC-1",
+        document_id="DOC-CS-001",
         source="policies/warranty.md",
         start_offset=0,
         end_offset=len(content),
@@ -180,7 +182,8 @@ class _KnowledgePipeline:
     def __init__(self) -> None:
         self.queries: list[str] = []
 
-    async def retrieve(self, query: str) -> object:
+    async def retrieve(self, query: str, *, allowed_document_ids: frozenset[str]) -> object:
+        assert "DOC-CS-001" in allowed_document_ids
         self.queries.append(query)
         return SimpleNamespace(evidence_context=_evidence_context())
 
@@ -321,10 +324,12 @@ def test_configured_fastapi_success_runs_formal_knowledge_chain_and_shutdown() -
     boundaries = _ConfiguredBoundaries(query)
     settings = _settings()
     builder = create_configured_runtime_builder(settings, boundaries.dependencies())
-    app = create_bootstrapped_app(settings, builder)
+    app = create_bootstrapped_app(
+        settings, builder, security_context_resolver=LocalDemoSecurityContextResolver()
+    )
 
     assert boundaries.provider_calls == boundaries.knowledge_calls == 0
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         health = client.get("/health")
         ready = client.get("/ready")
         response = client.post(
@@ -341,6 +346,8 @@ def test_configured_fastapi_success_runs_formal_knowledge_chain_and_shutdown() -
         assert response.status_code == 200
         body = response.json()
         trace = body.pop("trace")
+        (evidence,) = body.pop("evidence")
+        assert evidence["citation"] == "[E1]" and evidence["parent_id"] == "PARENT-1"
         assert body == {
             "request_id": "configured-e2e-success",
             "status": "completed",

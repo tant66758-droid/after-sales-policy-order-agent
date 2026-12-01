@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Immutable, payload-safe security contracts for formal request execution."""
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ _POLICY_VERSION = "1"
 _SYSTEM_FACTORY_MARKER = object()
 _TEST_FACTORY_MARKER = object()
 _DEMO_FACTORY_MARKER = object()
+_ORDER_NUMBER_PATTERN = r"^SO-[0-9]{4}-[0-9]{4}$"
 
 
 class PrincipalType(StrEnum):
@@ -155,6 +157,9 @@ class KnowledgeScope(BaseModel):
     allowed_document_ids: frozenset[str] = Field(
         default_factory=frozenset, max_length=128, repr=False
     )
+    mixed_allowed_document_ids: frozenset[str] | None = Field(
+        default=None, max_length=128, repr=False
+    )
     scope_version: str = Field(default="1", min_length=1, max_length=40)
 
     @field_validator("tenant_id", "scope_version")
@@ -170,6 +175,16 @@ class KnowledgeScope(BaseModel):
     def permits_document(self, document_id: str) -> bool:
         """Return whether a retrieval result may enter Evidence or citations."""
         return document_id in self.allowed_document_ids
+
+    def for_mixed(self) -> KnowledgeScope:
+        """Apply any additional document limit issued for a mixed workflow."""
+        if self.mixed_allowed_document_ids is None:
+            return self
+        return self.model_copy(
+            update={
+                "allowed_document_ids": self.allowed_document_ids & self.mixed_allowed_document_ids
+            }
+        )
 
 
 class SessionScope(BaseModel):
@@ -187,6 +202,43 @@ class SessionScope(BaseModel):
         return _validate_text(value, "session scope field")
 
 
+class OrderStatusScope(BaseModel):
+    """Grant a fixed status projection for the authenticated principal's own order rows."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    tenant_id: str = Field(min_length=1, max_length=_IDENTIFIER_MAX_LENGTH, repr=False)
+    scope_version: str = Field(default="1", min_length=1, max_length=40)
+
+    @field_validator("tenant_id", "scope_version")
+    @classmethod
+    def _validate_text_field(cls, value: str) -> str:
+        return _validate_text(value, "order status scope field")
+
+    @property
+    def allowed_resources(self) -> frozenset[str]:
+        """Tables referenced only by the dedicated fixed query, never the SQL planner."""
+        return frozenset({"sales_orders", "sales_order_status_history"})
+
+    @property
+    def allowed_fields(self) -> frozenset[str]:
+        """Source columns used by the query and the four-field public projection."""
+        return frozenset(
+            {
+                "sales_orders.tenant_id",
+                "sales_orders.owner_subject_id",
+                "sales_orders.sales_order_id",
+                "sales_orders.order_number",
+                "sales_orders.order_date",
+                "sales_order_status_history.sales_order_id",
+                "sales_order_status_history.status_type",
+                "sales_order_status_history.status",
+                "sales_order_status_history.changed_at",
+                "sales_order_status_history.sales_order_status_history_id",
+            }
+        )
+
+
 class SecurityContext(BaseModel):
     """Immutable server-owned authorization input propagated through one request."""
 
@@ -200,8 +252,14 @@ class SecurityContext(BaseModel):
     allowed_skills: frozenset[str] = Field(min_length=1, max_length=16, repr=False)
     allowed_tools: frozenset[str] = Field(min_length=1, max_length=16, repr=False)
     data_scope: DataScope | None = Field(default=None, repr=False)
+    order_status_scope: OrderStatusScope | None = Field(default=None, repr=False)
     knowledge_scope: KnowledgeScope | None = Field(default=None, repr=False)
     session_scope: SessionScope | None = Field(default=None, repr=False)
+    session_order_number: str | None = Field(
+        default=None, pattern=_ORDER_NUMBER_PATTERN, repr=False
+    )
+    order_status_intent: bool = Field(default=False, repr=False)
+    order_reference_ambiguous: bool = Field(default=False, repr=False)
     policy_id: str = Field(default=_POLICY_ID, min_length=1, max_length=_NAME_MAX_LENGTH)
     policy_version: str = Field(default=_POLICY_VERSION, min_length=1, max_length=40)
 
@@ -341,6 +399,7 @@ def build_security_context(
     allowed_skills: frozenset[str],
     allowed_tools: frozenset[str],
     data_scope: DataScope | None = None,
+    order_status_scope: OrderStatusScope | None = None,
     knowledge_scope: KnowledgeScope | None = None,
     session_scope: SessionScope | None = None,
 ) -> SecurityContext:
@@ -354,6 +413,7 @@ def build_security_context(
         allowed_skills=allowed_skills,
         allowed_tools=allowed_tools,
         data_scope=data_scope,
+        order_status_scope=order_status_scope,
         knowledge_scope=knowledge_scope,
         session_scope=session_scope,
     )

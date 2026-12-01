@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline spy coverage for the provider-backed rolling summarizer."""
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ def request() -> RollingSummaryRequest:
             ),
         ),
         target_summary_id="rs1_target",
+        max_summary_tokens=80,
         max_summary_chars=100,
     )
 
@@ -48,9 +50,15 @@ class SpyProvider:
         self.calls: list[dict[str, object]] = []
 
     async def complete_chat(
-        self, *, messages: list[dict[str, object]], response_format: dict[str, str]
+        self,
+        *,
+        messages: list[dict[str, object]],
+        response_format: dict[str, str],
+        max_tokens: int | None = None,
     ) -> dict[str, object]:
-        self.calls.append({"messages": messages, "response_format": response_format})
+        self.calls.append(
+            {"messages": messages, "response_format": response_format, "max_tokens": max_tokens}
+        )
         if isinstance(self.value, BaseException):
             raise self.value
         return self.value  # type: ignore[return-value]
@@ -63,6 +71,7 @@ def test_provider_adapter_uses_one_safe_json_call_and_separates_untrusted_histor
     assert len(provider.calls) == 1
     call = provider.calls[0]
     assert call["response_format"] == {"type": "json_object"}
+    assert call["max_tokens"] == 80
     messages = call["messages"]
     assert [message["role"] for message in messages] == ["system", "user"]
     system = messages[0]["content"]

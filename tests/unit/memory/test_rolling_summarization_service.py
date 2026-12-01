@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline service tests for deterministic rolling-summary compaction."""
 
 from __future__ import annotations
@@ -64,7 +65,12 @@ def service(
         summarizer=summarizer,
         policy=policy
         or RollingSummaryPolicy(
-            trigger_turns=3, retain_recent_turns=1, max_source_chars=1_000, max_summary_chars=100
+            trigger_tokens=100,
+            retain_recent_turns=1,
+            max_source_tokens=6_000,
+            max_summary_tokens=50,
+            max_source_chars=1_000,
+            max_summary_chars=100,
         ),
         clock=lambda: NOW,
     )
@@ -118,6 +124,70 @@ def test_exact_trigger_compacts_oldest_prefix_and_retains_recent_turn() -> None:
     assert result.snapshot.version == 4
 
 
+def test_long_history_can_trigger_with_fewer_turns_than_short_history() -> None:
+    memory = InMemorySessionMemoryStore(policy=SessionMemoryPolicy(max_turns=20))
+    memory.append_turn(turn(1, user="库存" * 60, assistant="库存记录" * 60), expected_version=0)
+    memory.append_turn(turn(2, user="继续问库存", assistant="这是最近一轮"), expected_version=1)
+    summarizer = CapturingSummarizer()
+
+    result = service(
+        memory,
+        summarizer,
+        policy=RollingSummaryPolicy(
+            trigger_tokens=100,
+            retain_recent_turns=1,
+            max_source_tokens=6_000,
+            max_summary_tokens=50,
+            max_source_chars=1_000,
+            max_summary_chars=100,
+        ),
+    ).compact_if_needed("session-1")
+
+    assert result.status is RollingSummaryStatus.COMPACTED
+    assert result.compacted_turn_count == 1
+    assert [item.turn_id for item in result.snapshot.turns] == ["turn-2"]
+
+
+def test_previous_summary_is_included_when_measuring_trigger_tokens() -> None:
+    memory = memory_with_turns(3)
+    initial = service(
+        memory,
+        CapturingSummarizer(RollingSummaryDraft(summary_text="历史背景" * 10)),
+    ).compact_if_needed("session-1")
+    memory.append_turn(turn(4), expected_version=initial.snapshot.version)
+
+    summary_text = initial.snapshot.summary.summary_text  # type: ignore[union-attr]
+    from decision_agent.memory.rendering import render_conversation_memory
+    from decision_agent.token_estimation import ConservativeCharacterTokenEstimator
+
+    estimator = ConservativeCharacterTokenEstimator()
+    without_summary_tokens = estimator.estimate(
+        render_conversation_memory(None, memory.read("session-1").turns)
+    )
+    with_summary_tokens = estimator.estimate(
+        render_conversation_memory(summary_text, memory.read("session-1").turns)
+    )
+    assert without_summary_tokens < with_summary_tokens
+    assert without_summary_tokens < 100 <= with_summary_tokens
+
+    summarizer = CapturingSummarizer()
+    result = service(
+        memory,
+        summarizer,
+        policy=RollingSummaryPolicy(
+            trigger_tokens=100,
+            retain_recent_turns=1,
+            max_source_tokens=6_000,
+            max_summary_tokens=50,
+            max_source_chars=1_000,
+            max_summary_chars=100,
+        ),
+    ).compact_if_needed("session-1")
+
+    assert result.status is RollingSummaryStatus.COMPACTED
+    assert len(summarizer.requests) == 1
+
+
 def test_longest_budgeted_oldest_prefix_never_skips_middle_turns() -> None:
     memory = InMemorySessionMemoryStore(policy=SessionMemoryPolicy(max_turns=20))
     for index, body in enumerate(("a", "b" * 200, "c", "d"), start=1):
@@ -127,7 +197,12 @@ def test_longest_budgeted_oldest_prefix_never_skips_middle_turns() -> None:
         memory,
         summarizer,
         policy=RollingSummaryPolicy(
-            trigger_turns=4, retain_recent_turns=1, max_source_chars=400, max_summary_chars=100
+            trigger_tokens=100,
+            retain_recent_turns=1,
+            max_source_tokens=6_000,
+            max_summary_tokens=50,
+            max_source_chars=400,
+            max_summary_chars=100,
         ),
     ).compact_if_needed("session-1")
     request = summarizer.requests[0]
@@ -161,7 +236,12 @@ def test_first_candidate_over_budget_fails_closed_without_provider_or_store_muta
             memory,
             summarizer,
             policy=RollingSummaryPolicy(
-                trigger_turns=3, retain_recent_turns=1, max_source_chars=1, max_summary_chars=100
+                trigger_tokens=100,
+                retain_recent_turns=1,
+                max_source_tokens=60,
+                max_summary_tokens=50,
+                max_source_chars=1_000,
+                max_summary_chars=100,
             ),
         ).compact_if_needed("session-1")
     assert "user-1" not in str(raised.value)
@@ -175,6 +255,7 @@ def test_first_candidate_over_budget_fails_closed_without_provider_or_store_muta
         {"summary_text": ""},
         {"summary_text": "summary [D1]"},
         {"summary_text": "x" * 101},
+        {"summary_text": "中" * 51},
         {"summary_text": "safe", "unexpected": True},
     ],
 )
@@ -225,7 +306,12 @@ def test_compact_conflict_is_propagated_without_second_summarizer_call() -> None
         store=store,
         summarizer=summarizer,
         policy=RollingSummaryPolicy(
-            trigger_turns=3, retain_recent_turns=1, max_source_chars=1_000, max_summary_chars=100
+            trigger_tokens=100,
+            retain_recent_turns=1,
+            max_source_tokens=6_000,
+            max_summary_tokens=50,
+            max_source_chars=1_000,
+            max_summary_chars=100,
         ),
         clock=lambda: NOW,
     )

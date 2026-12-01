@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Strict contracts for a bounded native function-calling turn."""
 
 from __future__ import annotations
@@ -6,6 +7,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from decision_agent.domain.citation_evidence import CitationEvidence
 from decision_agent.routing.models import RequestRoute
 
 
@@ -26,6 +28,7 @@ class AgentToolResult(BaseModel):
     status: str = Field(pattern=r"^(succeeded|failed)$")
     answer: str | None = Field(default=None, max_length=8_000)
     citations: list[str] = Field(default_factory=list)
+    evidence: list[CitationEvidence] = Field(default_factory=list, max_length=32)
     error_code: str | None = Field(default=None, max_length=120)
 
     @field_validator("answer", "error_code")
@@ -43,8 +46,10 @@ class AgentToolResult(BaseModel):
         if self.status == "succeeded":
             if self.answer is None or self.error_code is not None:
                 raise ValueError("succeeded tool result requires answer and no error_code")
-        elif self.answer is not None or self.citations or self.error_code is None:
+        elif self.answer is not None or self.citations or self.evidence or self.error_code is None:
             raise ValueError("failed tool result requires error_code only")
+        if any(item.citation not in self.citations for item in self.evidence):
+            raise ValueError("tool evidence must map to a returned citation")
         return self
 
 
@@ -76,6 +81,7 @@ class ToolCallingResult(BaseModel):
     tool_call_id: str | None = None
     answer: str | None = Field(default=None, max_length=8_000)
     citations: list[str] = Field(default_factory=list)
+    evidence: list[CitationEvidence] = Field(default_factory=list, max_length=32)
     steps: int = Field(ge=0, le=2)
     error_code: str | None = Field(default=None, max_length=120)
     http_status: int | None = Field(default=None, ge=100, le=599)
@@ -100,12 +106,15 @@ class ToolCallingResult(BaseModel):
                 or self.tool_call_id is not None
                 or self.answer is not None
                 or self.citations
+                or self.evidence
                 or self.error_code != "requires_coordinator"
                 or self.steps != 0
             ):
                 raise ValueError("mixed route must await a coordinator")
-        elif self.answer is not None or self.citations or self.error_code is None:
+        elif self.answer is not None or self.citations or self.evidence or self.error_code is None:
             raise ValueError("failed result cannot expose unvalidated answer output")
+        if any(item.citation not in self.citations for item in self.evidence):
+            raise ValueError("tool-calling evidence must map to a returned citation")
         if self.http_status is not None and self.status is not NativeToolCallingStatus.FAILED:
             raise ValueError("http_status is valid only for a failed result")
         return self

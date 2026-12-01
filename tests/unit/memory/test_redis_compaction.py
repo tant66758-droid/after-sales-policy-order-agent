@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline Redis v2 serialization and atomic compact tests using a fake client."""
 
 from __future__ import annotations
@@ -88,13 +89,14 @@ class FakePipeline:
         return [True] * len(self.commands)
 
 
-def turn(index: int) -> SessionTurn:
+def turn(index: int, *, active_order_number: str | None = None) -> SessionTurn:
     return SessionTurn(
         session_id="session-1",
         turn_id=f"turn-{index}",
         request_id=f"request-{index}",
         user_text="USER_SECRET_BODY_DO_NOT_LEAK",
         assistant_text="ASSISTANT_SECRET_BODY_DO_NOT_LEAK",
+        active_order_number=active_order_number,
         created_at=datetime(2026, 7, 24, tzinfo=UTC),
     )
 
@@ -133,12 +135,12 @@ def seeded(store: RedisSessionMemoryStore) -> None:
         store.append_turn(turn(index), expected_version=index - 1)
 
 
-def test_schema_v2_round_trip_with_and_without_summary(
+def test_schema_v3_round_trip_with_and_without_summary(
     store: RedisSessionMemoryStore, client: FakeRedisClient
 ) -> None:
     store.append_turn(turn(1), expected_version=0)
     key = store._key("session-1")
-    assert json.loads(client.values[key][0])["schema_version"] == 2
+    assert json.loads(client.values[key][0])["schema_version"] == 3
     assert store.read("session-1").summary is None
     store.append_turn(turn(2), expected_version=1)
     store.append_turn(turn(3), expected_version=2)
@@ -147,7 +149,7 @@ def test_schema_v2_round_trip_with_and_without_summary(
     assert [item.turn_id for item in compacted.turns] == ["turn-3"]
 
 
-def test_schema_v1_reads_without_writing_and_next_append_upgrades_to_v2(
+def test_schema_v1_reads_without_writing_and_next_append_upgrades_to_v3(
     store: RedisSessionMemoryStore, client: FakeRedisClient
 ) -> None:
     key = store._key("session-1")
@@ -174,7 +176,21 @@ def test_schema_v1_reads_without_writing_and_next_append_upgrades_to_v2(
     assert store.read("session-1").summary is None
     assert client.set_calls == 0
     store.append_turn(turn(2), expected_version=1)
-    assert json.loads(client.values[key][0])["schema_version"] == 2
+    assert json.loads(client.values[key][0])["schema_version"] == 3
+
+
+def test_redis_compaction_preserves_structured_order_reference(
+    store: RedisSessionMemoryStore,
+) -> None:
+    for index in range(1, 4):
+        store.append_turn(
+            turn(index, active_order_number="SO-2026-0401"), expected_version=index - 1
+        )
+
+    result = store.compact(summary(), ("turn-1", "turn-2"), expected_version=3)
+
+    assert result.active_order_number == "SO-2026-0401"
+    assert store.read("session-1").active_order_number == "SO-2026-0401"
 
 
 def test_compact_idempotent_is_read_only_and_does_not_refresh_ttl(

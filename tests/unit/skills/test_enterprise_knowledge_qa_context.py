@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -34,8 +35,12 @@ def _decision() -> RouterDecision:
 
 
 class _SpyRuntime:
-    def __init__(self) -> None:
+    def __init__(
+        self, *, answer: str = "answer [E1]", citations: tuple[str, ...] = ("[E1]",)
+    ) -> None:
         self.queries: list[str] = []
+        self.answer = answer
+        self.citations = citations
 
     async def execute(self, *, user_query: str, decision: RouterDecision) -> ToolCallingResult:
         self.queries.append(user_query)
@@ -44,8 +49,8 @@ class _SpyRuntime:
             route=decision.route,
             selected_tool="run_knowledge_agent",
             tool_call_id="call",
-            answer="answer [E1]",
-            citations=["[E1]"],
+            answer=self.answer,
+            citations=list(self.citations),
             steps=2,
         )
 
@@ -166,6 +171,20 @@ async def test_knowledge_citation_is_not_renumbered() -> None:
         user_query="ignored", decision=_decision(), context_runtime=runtime, user_item_id=user_id
     )
     assert result.citations == ["[E1]"]
+
+
+@pytest.mark.asyncio
+async def test_abstention_produces_no_verified_knowledge_items() -> None:
+    runtime, user_id = _context()
+    answer = "The available Evidence is insufficient to determine the answer."
+    spy = _SpyRuntime(answer=answer, citations=())
+    result = await EnterpriseKnowledgeQASkill(runtime=spy).execute_with_context(
+        user_query="ignored", decision=_decision(), context_runtime=runtime, user_item_id=user_id
+    )
+    assert result.answer == answer
+    assert result.citations == []
+    assert runtime.get("knowledge:knowledge-answer-summary") is None
+    assert runtime.get("knowledge:knowledge-answer-evidence") is None
 
 
 @pytest.mark.asyncio

@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline M8C-A coverage for explicit identity and default-deny authorization."""
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from decision_agent.security import (
     DataScope,
     DefaultDenyAuthorizationPolicy,
     KnowledgeScope,
+    OrderStatusScope,
     PrincipalType,
     RequestPrincipal,
     SecurityAuthorizationError,
@@ -245,6 +247,26 @@ async def test_route_scope_denials_prevent_skill_execution() -> None:
     assert knowledge_result.error_code == SecurityErrorCode.KNOWLEDGE_SCOPE_MISSING.value
     assert data_result.error_code == SecurityErrorCode.DATA_SCOPE_MISSING.value
     assert knowledge_skill.calls == data_skill.calls == 0
+
+
+def test_order_status_scope_authorizes_only_its_separate_read_path() -> None:
+    context = _context(scenarios=frozenset({"data"})).model_copy(
+        update={
+            "data_scope": DataScope(
+                tenant_id="tenant-a",
+                allowed_domains=frozenset({"enterprise_operations"}),
+                allowed_query_capabilities=frozenset({"read"}),
+            ),
+            "order_status_scope": OrderStatusScope(tenant_id="tenant-a"),
+        }
+    )
+
+    event = DefaultDenyAuthorizationPolicy().require_data_scope(context, "enterprise_operations")
+
+    assert event.decision == "allowed"
+    assert context.order_status_scope.allowed_resources == frozenset(
+        {"sales_orders", "sales_order_status_history"}
+    )
 
 
 @pytest.mark.asyncio

@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """High-level tool wrappers reuse existing Agent entry points without direct data access."""
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ async def test_knowledge_tool_projects_existing_knowledge_state(
         "status": "succeeded",
         "answer": "Knowledge answer. [E1]",
         "citations": ["[E1]"],
+        "evidence": [],
         "error_code": None,
     }
 
@@ -80,3 +82,5 @@ async def test_data_tool_delegates_to_existing_mcp_backed_data_agent(
     assert captured["enterprise_data_client_factory"] is factory
     assert result.status == "succeeded"
     assert result.citations == ["[D1]"]
+    (detail,) = result.evidence
+    assert detail.tables == ("products",) and detail.rows == (("P100",),)

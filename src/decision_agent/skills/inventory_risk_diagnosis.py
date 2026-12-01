@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Bounded mixed Skill that composes trusted inventory data and policy Skills."""
 
 from __future__ import annotations
@@ -43,6 +44,13 @@ _TOPICS = (
     "turnover",
     "supply disruption",
     "supply risk",
+    "库存",
+    "缺货",
+    "断货",
+    "补货",
+    "积压",
+    "断供",
+    "供应风险",
 )
 
 
@@ -417,6 +425,11 @@ class InventoryRiskDiagnosisSkill:
             route=RequestRoute.MIXED,
             answer=_render_answer(synthesis_result, citations=citations),
             citations=citations,
+            evidence=[
+                item
+                for item in (*data_result.evidence, *knowledge_result.evidence)
+                if item.citation in citations
+            ],
             executed_steps=(
                 "enterprise-data-analysis",
                 "run_data_agent",

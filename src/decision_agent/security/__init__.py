@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """M8C-A identity, authorization, and future-audit contracts."""
 
 from decision_agent.security.audit import (
@@ -23,6 +24,7 @@ from decision_agent.security.models import (
     AuthenticationMethod,
     DataScope,
     KnowledgeScope,
+    OrderStatusScope,
     PrincipalType,
     RequestPrincipal,
     SecurityAuthorizationError,
@@ -73,6 +75,7 @@ __all__ = [
     "InMemoryAuditSink",
     "JsonlAuditSink",
     "KnowledgeScope",
+    "OrderStatusScope",
     "PrincipalType",
     "ProviderGovernance",
     "ProviderPolicy",

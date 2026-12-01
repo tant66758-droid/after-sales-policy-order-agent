@@ -1,34 +1,16 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Conservative, fully offline token estimation and immutable budgets."""
 
 from __future__ import annotations
 
-import math
-from typing import Protocol
-
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from decision_agent.token_estimation import (
+    ConservativeCharacterTokenEstimator,
+    TokenEstimator,
+)
 
-class TokenEstimator(Protocol):
-    """Estimate tokens for text without requiring a model provider."""
-
-    def estimate(self, text: str) -> int:
-        """Return a deterministic non-negative token estimate."""
-
-
-class ConservativeCharacterTokenEstimator:
-    """Estimate tokens conservatively; this is not any model's exact tokenizer.
-
-    ASCII characters are counted at four characters per token and non-ASCII
-    characters at one character per token, then the total is rounded up.
-    """
-
-    def estimate(self, text: str) -> int:
-        """Return a deterministic estimate without loading a tokenizer or model."""
-        if not text:
-            return 0
-        ascii_count = sum(character.isascii() for character in text)
-        non_ascii_count = len(text) - ascii_count
-        return max(1, math.ceil(ascii_count / 4 + non_ascii_count))
+__all__ = ["ConservativeCharacterTokenEstimator", "TokenBudget", "TokenEstimator"]
 
 
 class TokenBudget(BaseModel):

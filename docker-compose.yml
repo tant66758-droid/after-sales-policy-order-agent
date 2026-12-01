@@ -1,6 +1,7 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 services:
   mysql:
-    image: mysql:8.4.4
+    image: ${MYSQL_IMAGE:-mysql:8.4.4}
     restart: unless-stopped
     environment:
       MYSQL_DATABASE: enterprise_operations
@@ -22,7 +23,7 @@ services:
       start_period: 15s
 
   etcd:
-    image: quay.io/coreos/etcd:v3.5.25
+    image: ${ETCD_IMAGE:-quay.io/coreos/etcd:v3.5.25}
     restart: unless-stopped
     environment:
       ETCD_AUTO_COMPACTION_MODE: revision
@@ -40,8 +41,21 @@ services:
       timeout: 20s
       retries: 3
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   minio:
-    image: minio/minio:RELEASE.2024-05-28T17-19-04Z
+    image: milvusdb/minio:RELEASE.2024-05-28T17-19-04Z
     restart: unless-stopped
     command: minio server /minio_data
     volumes:
@@ -53,7 +67,7 @@ services:
       retries: 3
 
   milvus:
-    image: milvusdb/milvus:v2.6.17
+    image: ${MILVUS_IMAGE:-milvusdb/milvus:v2.6.17}
     restart: unless-stopped
     command: ["milvus", "run", "standalone"]
     environment:
@@ -78,6 +92,7 @@ services:
 
 volumes:
   mysql_data:
+  redis_data:
   milvus_etcd_data:
   milvus_minio_data:
   milvus_data:

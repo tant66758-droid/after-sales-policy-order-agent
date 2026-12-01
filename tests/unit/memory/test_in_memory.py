@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -57,6 +58,7 @@ def test_missing_session_and_clear_are_deterministically_empty() -> None:
         "version": 0,
         "turns": (),
         "summary": None,
+        "active_order_number": None,
         "expires_at": None,
     }
     assert memory.clear("session-1", expected_version=0).version == 0

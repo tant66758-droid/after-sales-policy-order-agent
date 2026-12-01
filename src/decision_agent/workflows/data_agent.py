@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """The bounded LangGraph loop for one enterprise data query and answer."""
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from decision_agent.agents.data_query_planner import (
 )
 from decision_agent.data_agent.models import DataEvidence
 from decision_agent.domain import ErrorRecord
+from decision_agent.domain.abstention import DATA_ABSTENTION
 from decision_agent.mcp_client.contracts import EnterpriseSchema, MCPQueryResult
 from decision_agent.mcp_client.errors import EnterpriseDataMCPError
 from decision_agent.observability.execution import (
@@ -190,6 +192,7 @@ class EnterpriseDataClient(Protocol):
 
 
 _TABLE_REFERENCE = re.compile(r"\b(?:from|join)\s+`?([a-zA-Z_][a-zA-Z0-9_]*)`?\b", re.IGNORECASE)
+_ORDER_ONLY_TABLES = frozenset({"sales_orders", "sales_order_items", "sales_order_status_history"})
 
 
 class ScopedEnterpriseDataClient:
@@ -225,7 +228,9 @@ class ScopedEnterpriseDataClient:
             match.group(1).casefold() for match in _TABLE_REFERENCE.finditer(sql)
         )
         if any(
-            table in self._schema_tables and not self._permits_table(table) for table in referenced
+            table in _ORDER_ONLY_TABLES
+            or (table in self._schema_tables and not self._permits_table(table))
+            for table in referenced
         ):
             return MCPQueryResult(
                 row_count=0,
@@ -244,8 +249,13 @@ class ScopedEnterpriseDataClient:
         return result
 
     def _permits_table(self, table: str) -> bool:
-        return self._scope.permits(domain="enterprise_operations") and any(
-            resource.casefold() == table.casefold() for resource in self._scope.allowed_resources
+        return (
+            table.casefold() not in _ORDER_ONLY_TABLES
+            and self._scope.permits(domain="enterprise_operations")
+            and any(
+                resource.casefold() == table.casefold()
+                for resource in self._scope.allowed_resources
+            )
         )
 
 
@@ -326,7 +336,7 @@ def build_data_agent_graph(
                 "plan_status": plan.status,
                 "intent": plan.intent,
                 "decision_reason": plan.decision_reason,
-                "answer": _unsupported_answer(state.query),
+                "answer": DATA_ABSTENTION.for_query(state.query),
             }
         return {
             "status": DataAgentStatus.PLANNED_READY,
@@ -688,11 +698,6 @@ def _is_chinese(query: str) -> bool:
 def _clarification_answer(query: str, missing: str) -> str:
     del query
     return f"Please provide {missing}."
-
-
-def _unsupported_answer(query: str) -> str:
-    del query
-    return "The current operations database does not contain the required data."
 
 
 def _empty_answer(query: str) -> str:

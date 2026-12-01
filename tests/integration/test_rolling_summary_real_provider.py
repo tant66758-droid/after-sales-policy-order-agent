@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Opt-in single-call smoke test for rolling-summary generation."""
 
 from __future__ import annotations
@@ -53,7 +54,12 @@ def test_real_provider_rolling_summary_is_explicit_opt_in() -> None:
             provider=OpenAICompatibleNativeToolCallingModel.from_settings(Settings())
         ),
         policy=RollingSummaryPolicy(
-            trigger_turns=3, retain_recent_turns=1, max_source_chars=2_000, max_summary_chars=300
+            trigger_tokens=100,
+            retain_recent_turns=1,
+            max_source_tokens=6_000,
+            max_summary_tokens=50,
+            max_source_chars=2_000,
+            max_summary_chars=300,
         ),
         clock=lambda: now,
     )

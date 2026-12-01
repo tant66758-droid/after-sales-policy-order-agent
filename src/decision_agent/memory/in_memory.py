@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Bounded thread-safe memory with ephemeral per-process history."""
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ class _StoredSession:
     version: int
     turns: tuple[SessionTurn, ...]
     summary: SessionSummary | None
+    active_order_number: str | None
     expires_at: datetime
 
 
@@ -85,6 +87,7 @@ class InMemorySessionMemoryStore:
                 version=actual_version + 1,
                 turns=retained_turns,
                 summary=None if stored is None else stored.summary,
+                active_order_number=turn.active_order_number,
                 expires_at=self._now() + timedelta(seconds=self._policy.ttl_seconds),
             )
             self._sessions[turn.session_id] = updated
@@ -126,6 +129,7 @@ class InMemorySessionMemoryStore:
                 version=current.version + 1,
                 turns=current.turns[len(compacted_turn_ids) :],
                 summary=summary,
+                active_order_number=current.active_order_number,
                 expires_at=self._now() + timedelta(seconds=self._policy.ttl_seconds),
             )
             self._sessions[summary.session_id] = updated
@@ -169,6 +173,7 @@ def _snapshot(session_id: str, stored: _StoredSession | None) -> SessionMemorySn
         version=stored.version,
         turns=stored.turns,
         summary=stored.summary,
+        active_order_number=stored.active_order_number,
         expires_at=stored.expires_at,
     )
 

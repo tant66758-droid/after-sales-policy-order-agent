@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Coordinator Level 2 flow with only Fake Router, Skills, and native runtime."""
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from decision_agent.context.runtime import CoordinatorContext, RouterContext
 from decision_agent.coordination.coordinator import Coordinator
 from decision_agent.coordination.factory import build_default_coordinator
 from decision_agent.coordination.models import CoordinatorStatus, SkillResult, SkillStatus
-from decision_agent.routing.models import RequestRoute, RouterDecision
+from decision_agent.routing.models import GuidanceKind, RequestRoute, RouterDecision
 from decision_agent.skills.contracts import SkillDefinition
 from decision_agent.skills.inventory_risk_diagnosis import InventoryRiskDiagnosisSkill
 from decision_agent.skills.inventory_risk_synthesizer import (
@@ -297,18 +298,26 @@ async def test_coordinator_executes_only_registered_matching_skill(route: Reques
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("route", "status", "calls"),
+    ("query", "kind", "expected"),
     [
-        (RequestRoute.UNSUPPORTED, CoordinatorStatus.UNSUPPORTED, 0),
+        ("你好", GuidanceKind.GREETING, "你好"),
+        ("谢谢", GuidanceKind.THANKS, "不客气"),
+        ("Where do I start?", GuidanceKind.HELP, "Type your question"),
+        ("Delete an order", GuidanceKind.READ_ONLY, "business system"),
+        ("天气怎么样", None, "企业业务问题"),
     ],
 )
-async def test_unsupported_short_circuits(route, status, calls) -> None:
-    router = FakeRouter(decision(route))
+async def test_unsupported_short_circuits(query, kind, expected) -> None:
+    router = FakeRouter(
+        decision(RequestRoute.UNSUPPORTED).model_copy(update={"guidance_kind": kind})
+    )
     registry = SkillRegistry()
     skill = FakeSkill(RequestRoute.KNOWLEDGE)
     registry.register(skill)
-    result = await Coordinator(router=router, registry=registry).execute(user_query="query")
-    assert result.status is status and skill.calls == calls
+    result = await Coordinator(router=router, registry=registry).execute(user_query=query)
+    assert result.status is CoordinatorStatus.UNSUPPORTED and skill.calls == 0
+    assert expected in result.answer
+    assert not result.citations and not result.tool_steps
 
 
 @pytest.mark.asyncio

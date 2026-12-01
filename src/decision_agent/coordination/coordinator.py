@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Coordinator that routes only to registered single-domain executable Skills."""
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from decision_agent.agent_workflow.models import WorkflowStatus
 from decision_agent.agent_workflow.workflow import ControlledAgentWorkflow
 from decision_agent.context import RequestContextRuntime
 from decision_agent.context.conversation_memory import ConversationMemoryProjection
+from decision_agent.coordination.guidance import guidance_reply
 from decision_agent.coordination.models import (
     CoordinatorResult,
     CoordinatorStatus,
@@ -28,7 +30,7 @@ from decision_agent.observability import (
     complete_recorded_span,
     start_recorded_span,
 )
-from decision_agent.routing.models import RequestRoute, RouterDecision
+from decision_agent.routing.models import GuidanceKind, RequestRoute, RouterDecision
 from decision_agent.routing.prompt import ROUTER_SYSTEM_PROMPT
 from decision_agent.routing.request_router import RequestRouter, RequestRoutingError
 from decision_agent.security import (
@@ -201,6 +203,11 @@ class Coordinator:
             return CoordinatorResult(
                 status=CoordinatorStatus.UNSUPPORTED,
                 route=decision.route,
+                answer=guidance_reply(
+                    decision.guidance_kind or GuidanceKind.OUT_OF_SCOPE,
+                    user_query,
+                    security_context,
+                ),
                 coordinator_steps=(*steps, "short_circuit_unsupported"),
                 memory_context_selected=memory_context_selected,
             )
@@ -208,6 +215,13 @@ class Coordinator:
             assert security_context is not None
             try:
                 authorization_policy.require_scenario(security_context, decision.route.value)
+                if (
+                    decision.route is RequestRoute.MIXED
+                    and security_context.knowledge_scope is not None
+                ):
+                    security_context = security_context.model_copy(
+                        update={"knowledge_scope": security_context.knowledge_scope.for_mixed()}
+                    )
                 _require_route_scopes(
                     authorization_policy=authorization_policy,
                     security_context=security_context,
@@ -336,6 +350,7 @@ class Coordinator:
                     skill_name=result.skill_name,
                     answer=result.answer,
                     citations=result.citations,
+                    evidence=result.evidence,
                     coordinator_steps=completed_steps,
                     tool_steps=result.executed_steps,
                     memory_context_selected=memory_context_selected,
@@ -424,6 +439,7 @@ class Coordinator:
             skill_name=skill_result.skill_name,
             answer=skill_result.answer,
             citations=skill_result.citations,
+            evidence=skill_result.evidence,
             coordinator_steps=completed_steps,
             tool_steps=skill_result.executed_steps,
             memory_context_selected=memory_context_selected,

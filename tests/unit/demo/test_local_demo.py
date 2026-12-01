@@ -1,5 +1,7 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,45 @@ from decision_agent.demo import (
     run_demo,
 )
 from decision_agent.security import PrincipalType
+
+
+@pytest.fixture
+def corpus_document_ids() -> set[str]:
+    manifest = (
+        Path(__file__).resolve().parents[3] / "datasets/enterprise_kb/m2c1/document_manifest.json"
+    )
+    documents = json.loads(manifest.read_text(encoding="utf-8"))["documents"]
+    return {document["document_id"] for document in documents}
+
+
+def test_knowledge_demo_can_read_every_current_corpus_document(
+    corpus_document_ids: set[str],
+) -> None:
+    context = build_demo_request(
+        DemoCase.KNOWLEDGE, request_id="knowledge-request", trace_id="knowledge-trace"
+    ).security_context
+
+    assert context is not None and context.knowledge_scope is not None
+    assert context.knowledge_scope.allowed_document_ids == corpus_document_ids
+    assert context.data_scope is None
+    assert context.order_status_scope is None
+
+
+def test_data_demo_can_read_operating_tables() -> None:
+    context = build_demo_request(
+        DemoCase.DATA, request_id="data-request", trace_id="data-trace"
+    ).security_context
+
+    assert context is not None and context.data_scope is not None
+    assert context.data_scope.allowed_resources == {
+        "products",
+        "inventory_snapshots",
+        "purchase_orders",
+        "suppliers",
+    }
+    assert context.data_scope.allowed_query_capabilities == {"read"}
+    assert context.knowledge_scope is None
+    assert context.order_status_scope is None
 
 
 def test_demo_principal_and_scopes_are_fixed_and_least_privilege() -> None:
@@ -36,10 +77,13 @@ def test_demo_principal_and_scopes_are_fixed_and_least_privilege() -> None:
     assert context.data_scope.allowed_query_capabilities == frozenset({"read"})
     assert context.knowledge_scope is not None
     assert context.knowledge_scope.allowed_document_ids == frozenset({"DOC-INV-001"})
+    assert context.order_status_scope is None
     assert request.session_id is None
 
 
-def test_combined_demo_scope_is_the_union_of_only_frozen_cases() -> None:
+def test_combined_demo_scope_is_the_union_of_only_frozen_cases(
+    corpus_document_ids: set[str],
+) -> None:
     context = build_demo_security_context(
         tuple(DemoCase),
         request_id="local-web-request",
@@ -62,10 +106,17 @@ def test_combined_demo_scope_is_the_union_of_only_frozen_cases() -> None:
         {"products", "inventory_snapshots", "purchase_orders", "suppliers"}
     )
     assert context.knowledge_scope is not None
-    assert context.knowledge_scope.allowed_document_ids == frozenset(
-        {"DOC-ORG-001", "DOC-AGENT-001", "DOC-INV-001"}
-    )
+    assert context.knowledge_scope.allowed_document_ids == corpus_document_ids
     assert context.session_scope is None
+    order_context = build_demo_security_context(
+        (DemoCase.ORDERS,), request_id="order-request", trace_id="order-trace"
+    )
+    assert order_context.order_status_scope is not None
+    assert order_context.order_status_scope.allowed_resources == frozenset(
+        {"sales_orders", "sales_order_status_history"}
+    )
+    assert order_context.data_scope is not None
+    assert order_context.data_scope.allowed_resources == frozenset()
 
 
 def test_demo_security_context_requires_at_least_one_case() -> None:
@@ -123,8 +174,10 @@ def test_demo_rejects_repository_local_audit_directory(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_demo_missing_formal_configuration_fails_closed_before_external_io(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    for field_name in Settings.model_fields:
+        monkeypatch.delenv(f"DECISION_AGENT_{field_name.upper()}", raising=False)
     repository = tmp_path / "repository"
     external = tmp_path / "audit"
     repository.mkdir()

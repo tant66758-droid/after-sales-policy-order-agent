@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -10,6 +11,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1.0",
+    "httpx>=0.28,<1.0",
     "langgraph>=1.0.10rc1,<2.0",
     "mcp==1.28.1",
     "pymilvus>=2.6,<3.0",
@@ -28,7 +30,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.28,<1.0",
     "pip-audit==2.9.0",
     "pip-tools==7.5.2",
     "pytest>=9.0.3,<10.0",

@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Deterministic native tool-calling contracts without agents, MCP, or providers."""
 
 from __future__ import annotations
@@ -512,6 +513,54 @@ async def test_other_openai_compatible_hosts_do_not_receive_deepseek_thinking(
     )
     assert "thinking" not in captured["body"]
     assert "extra_body" not in captured["body"]
+
+
+@pytest.mark.asyncio
+async def test_complete_chat_uses_requested_output_token_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, object] = {}
+
+    class Response:
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"choices":[{"finish_reason":"stop","message":{"content":"{}"}}]}'
+
+    def fake_urlopen(request, timeout: float):  # type: ignore[no-untyped-def]
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        return Response()
+
+    monkeypatch.setattr("decision_agent.tool_calling.runtime.urlopen", fake_urlopen)
+    model = OpenAICompatibleNativeToolCallingModel(
+        api_key="test-key", base_url="https://example.test", model_name="test", timeout_seconds=9
+    )
+
+    await model.complete_chat(
+        messages=[{"role": "user", "content": "summarize"}],
+        response_format={"type": "json_object"},
+        max_tokens=123,
+    )
+
+    assert captured["body"]["max_tokens"] == 123  # type: ignore[index]
+
+
+@pytest.mark.asyncio
+async def test_complete_chat_rejects_noninteger_output_token_limit() -> None:
+    model = OpenAICompatibleNativeToolCallingModel(
+        api_key="test-key", base_url="https://example.test", model_name="test", timeout_seconds=9
+    )
+
+    with pytest.raises(ValueError, match="positive integer"):
+        await model.complete_chat(
+            messages=[{"role": "user", "content": "summarize"}],
+            response_format={"type": "json_object"},
+            max_tokens=12.5,  # type: ignore[arg-type]
+        )
 
 
 @pytest.mark.asyncio

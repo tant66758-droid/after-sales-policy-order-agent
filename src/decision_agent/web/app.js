@@ -1,3 +1,4 @@
+/* Modified by tant66758-droid for the after-sales policy and order agent. */
 (() => {
   "use strict";
 
@@ -176,6 +177,7 @@
 
   function setRequestState(isLoading) {
     elements.send.disabled = isLoading;
+    elements.clearSession.disabled = isLoading;
     elements.cancel.disabled = !isLoading;
     elements.query.disabled = isLoading;
     for (const button of document.querySelectorAll(".example-button")) {
@@ -245,7 +247,73 @@
     elements.resultStatus.classList.remove("result-status-success", "result-status-failed");
   }
 
-  function replaceCitations(citations) {
+  const tableNames = new Map(Object.entries({
+    products: "产品", inventory_snapshots: "库存快照", purchase_orders: "采购订单",
+    suppliers: "供应商", sales_orders: "销售订单", sales_order_status_history: "订单状态历史",
+  }));
+  const columnNames = new Map(Object.entries({
+    product_id: "产品编号", product_name: "产品名称", category: "类别", sku: "SKU",
+    snapshot_date: "快照日期", on_hand_quantity: "在库数量", safety_stock: "安全库存",
+    supplier_id: "供应商编号", supplier_name: "供应商名称", order_number: "订单号",
+    order_date: "订单日期", quantity: "数量", status: "状态",
+    fulfillment_status: "发货状态", refund_status: "退款状态",
+  }));
+
+  function evidenceText(tag, text) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    return node;
+  }
+
+  function evidenceTitle(source) {
+    return source.citation + (source.source_type === "database" ? " 数据库查询结果" : " 知识库原文");
+  }
+
+  function evidenceBody(source) {
+    const body = document.createElement("div");
+    body.className = "evidence-body";
+    if (source.source_type === "knowledge") {
+      body.append(
+        evidenceText("p", "来源文档 · " + source.document_id),
+        evidenceText("p", "父块编号 · " + source.parent_id),
+        evidenceText("blockquote", source.content),
+      );
+      if (source.display_truncated) body.append(evidenceText("p", "仅显示部分父块原文。"));
+      return body;
+    }
+
+    const tables = source.tables.map((name) => tableNames.has(name) ? tableNames.get(name) + "（" + name + "）" : name);
+    body.append(evidenceText("p", "查询用到的表 · " + tables.join("、")));
+    let count = "本次查询返回 " + source.row_count + " 行";
+    if (source.rows.length < source.row_count) count += "，显示前 " + source.rows.length + " 行";
+    if (source.query_result_truncated) count += "，查询结果已截断";
+    body.append(evidenceText("p", count));
+    if (!source.rows.length) return body;
+
+    const viewport = document.createElement("div");
+    viewport.className = "evidence-table-scroll";
+    viewport.tabIndex = 0;
+    viewport.setAttribute("role", "region");
+    viewport.setAttribute("aria-label", source.citation + " 查询结果表格");
+    const table = document.createElement("table");
+    const heading = table.createTHead().insertRow();
+    for (const column of source.columns) {
+      const cell = evidenceText("th", columnNames.get(column) || column);
+      cell.title = column;
+      cell.scope = "col";
+      heading.append(cell);
+    }
+    const tbody = table.createTBody();
+    for (const values of source.rows) {
+      const row = tbody.insertRow();
+      for (const value of values) row.insertCell().textContent = value === null ? "空值" : String(value);
+    }
+    viewport.append(table);
+    body.append(viewport);
+    return body;
+  }
+
+  function replaceCitations(citations, evidence = []) {
     elements.citations.replaceChildren();
     if (!Array.isArray(citations) || citations.length === 0) {
       const emptyItem = document.createElement("li");
@@ -255,7 +323,14 @@
     }
     for (const citation of citations) {
       const item = document.createElement("li");
-      item.textContent = String(citation);
+      const source = evidence.find((entry) => entry.citation === citation);
+      if (source) {
+        const details = document.createElement("details");
+        details.append(evidenceText("summary", evidenceTitle(source)), evidenceBody(source));
+        item.append(details);
+      } else {
+        item.textContent = citation + " · 本次回答未提供来源详情";
+      }
       elements.citations.append(item);
     }
   }
@@ -272,7 +347,7 @@
 
   function replaceMetadata(data) {
     elements.metadata.replaceChildren();
-    addMetadataRow("Status", data.status);
+    addMetadataRow("Status", data.status === "unsupported" ? "Guidance" : data.status);
     addMetadataRow("Analysis Type", routePresentation(data.route));
     addMetadataRow("Skill Used", skillPresentation(data.skill));
     addMetadataRow("Session Context", contextPresentation(data.memory_context_status));
@@ -282,13 +357,22 @@
   }
 
   function routePresentation(route) {
-    const labels = { knowledge: "Enterprise Knowledge", data: "Data Analysis", mixed: "Decision Recommendation" };
+    const labels = {
+      knowledge: "Enterprise Knowledge",
+      data: "Data Analysis",
+      mixed: "Decision Recommendation",
+      unsupported: "Guidance",
+    };
     return labels[route] || route || "—";
   }
 
   function contextPresentation(status) {
-    const available = new Set(["loaded", "completed", "available", "used"]);
-    return available.has(status) ? "Incorporated session context" : "No history used this turn";
+    const available = new Set(["projected", "loaded", "completed", "available", "used"]);
+    if (available.has(status)) return "Included prior conversation";
+    if (status === "empty") return "No previous turns";
+    if (status === "omitted_by_budget") return "History omitted this turn";
+    if (status === "not_requested") return "History not requested";
+    return "—";
   }
 
   function skillPresentation(skill) {
@@ -333,7 +417,7 @@
       .join(" · ");
   }
 
-  function renderTrace(trace) {
+  function renderTrace(trace, evidence = []) {
     elements.traceStages.replaceChildren();
     elements.traceSummary.textContent = "";
     elements.traceCard.hidden = true;
@@ -376,6 +460,20 @@
       if (detail.textContent) {
         item.append(detail);
       }
+      const selection = stage.stage === "evidence_selection" && stage.operation === "select_evidence";
+      const access = stage.stage === "data_access" && stage.operation === "execute_safe_query";
+      if ((selection || access) && stage.status === "completed") {
+        const sources = selection ? evidence : evidence.filter((entry) => entry.source_type === "database");
+        if (sources.length) {
+          const disclosure = document.createElement("details");
+          disclosure.className = "stage-evidence";
+          disclosure.append(evidenceText("summary", "查看本次回答引用的证据（" + sources.length + "）"));
+          for (const source of sources) {
+            disclosure.append(evidenceText("h4", evidenceTitle(source)), evidenceBody(source));
+          }
+          item.append(disclosure);
+        }
+      }
       elements.traceStages.append(item);
     }
     elements.traceCard.hidden = false;
@@ -387,9 +485,9 @@
     }
     if (status === "unsupported") {
       return {
-        label: "Unsupported",
+        label: "Guidance",
         tone: "neutral",
-        message: "The Agent does not currently support this type of request.",
+        message: "",
       };
     }
     return { label: "Execution Failed", tone: "failed", message: "Request execution failed." };
@@ -409,13 +507,14 @@
     const answer =
       data.answer ||
       (data.status === "unsupported"
-        ? "The Agent currently does not support this type of request."
+        ? "Try asking about an enterprise policy, such as a warranty period, or operating data, such as which products are below safety stock."
         : "No answer available for this request.");
     elements.answer.textContent = answer;
     appendChatMessage("assistant", answer, [routePresentation(data.route)]);
-    replaceCitations(data.citations);
+    const evidence = Array.isArray(data.evidence) ? data.evidence : [];
+    replaceCitations(data.citations, evidence);
     replaceMetadata(data);
-    renderTrace(data.trace);
+    renderTrace(data.trace, evidence);
     return presentation;
   }
 
@@ -459,6 +558,8 @@
     elements.query.value = "";
     activeController = new AbortController();
     setRequestState(true);
+    elements.citations.replaceChildren();
+    renderTrace(null);
     showMessage("Agent Workflow executing: Routing, Tool Calling, Evidence Synthesis & Review...");
     elements.resultStatus.textContent = "Processing";
     elements.resultStatus.classList.remove("result-status-success", "result-status-failed");

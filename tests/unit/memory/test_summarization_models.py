@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline contracts for rolling-summary service models."""
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ def request(**overrides: object) -> RollingSummaryRequest:
         "previous_summary_text": SUMMARY_SECRET,
         "turns": (turn(),),
         "target_summary_id": "rs1_safe",
+        "max_summary_tokens": 100,
         "max_summary_chars": 200,
     }
     values.update(overrides)
@@ -51,9 +53,11 @@ def request(**overrides: object) -> RollingSummaryRequest:
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"trigger_turns": 1},
+        {"trigger_tokens": 0},
         {"retain_recent_turns": 0},
-        {"trigger_turns": 3, "retain_recent_turns": 3},
+        {"trigger_tokens": 50, "max_summary_tokens": 50},
+        {"max_source_tokens": 0},
+        {"max_summary_tokens": 0},
         {"max_source_chars": 0},
         {"max_summary_chars": 0},
     ],
@@ -66,7 +70,7 @@ def test_policy_rejects_invalid_limits(overrides: dict[str, int]) -> None:
 def test_policy_is_frozen_and_forbids_extra_fields() -> None:
     policy = RollingSummaryPolicy()
     with pytest.raises(ValidationError):
-        policy.trigger_turns = 7  # type: ignore[misc]
+        policy.trigger_tokens = 7  # type: ignore[misc]
     with pytest.raises(ValidationError):
         RollingSummaryPolicy(unexpected=True)  # type: ignore[call-arg]
 

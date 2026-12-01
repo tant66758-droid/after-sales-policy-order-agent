@@ -1,3 +1,4 @@
+<!-- Modified by tant66758-droid for the after-sales policy and order agent. -->
 # Local Run Guide
 
 ## Prerequisites
@@ -62,18 +63,23 @@ python scripts/run_local_demo.py mixed
 
 The output JSON includes the Request ID, execution status, classified route, dispatched Skill, grounded answer, citations, and trace summary.
 
-To launch the interactive Web Workbench:
+Launch the interactive Web Workbench from the repository root.
 
 ```bash
-python scripts/run_local_web_demo.py mixed
+python scripts/run_local_web_demo.py
 ```
 
-In the web interface, test multi-turn dialogs such as:
+Open [the local workbench](http://127.0.0.1:8000). The default page accepts knowledge questions, operational data queries, and inventory questions that combine both sources. The model routes each question and the server checks the corresponding access grants. The three task buttons fill the input with examples.
+
+To test a single scope, pass `knowledge`, `data`, or `mixed` to the same command. Use `python scripts/run_local_web_demo.py orders` to test order ownership and shipment or refund follow-ups.
+
+Try a multi-turn inventory conversation on the default page.
+
 1. "Which products are currently below safety stock?"
 2. "Which one has the highest risk?"
 3. "Provide recommendations based on our inventory policy."
 
-Clicking "New Session" starts a fresh session ID without carrying over previous conversation context.
+Click **New Chat** to start a fresh session.
 
 ## Inspecting Results
 

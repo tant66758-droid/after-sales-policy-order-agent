@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline end-to-end acceptance for the formal multi-turn session-memory path."""
 
 from __future__ import annotations
@@ -258,8 +259,10 @@ def _harness() -> _Harness:
             store=store,
             summarizer=summarizer,
             policy=RollingSummaryPolicy(
-                trigger_turns=3,
+                trigger_tokens=150,
                 retain_recent_turns=1,
+                max_source_tokens=6_000,
+                max_summary_tokens=50,
                 max_source_chars=4_000,
                 max_summary_chars=200,
             ),

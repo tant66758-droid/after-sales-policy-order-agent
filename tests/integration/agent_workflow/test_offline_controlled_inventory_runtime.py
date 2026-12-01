@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline M8B closed-loop coverage over real production orchestration.
 
 Only external provider, vector/reranker, database, and MCP-stdio transport ports are
@@ -257,6 +258,7 @@ class ScriptedProviderTransport:
             }
         tool_message = next(message for message in messages if message.get("role") == "tool")
         result = json.loads(str(tool_message["content"]))
+        assert "evidence" not in result
         return _completion({"answer": result["answer"], "citations": result["citations"]})
 
     def chat_post(
@@ -268,10 +270,10 @@ class ScriptedProviderTransport:
     ) -> dict[str, Any]:
         del tools, tool_choice, response_format
         system = str(messages[0]["content"])
-        if "execution-plan schema" in system:
+        if '"plan_id"' in system:
             self.planner_calls += 1
             return _completion(_valid_plan())
-        if "reviewer-decision schema" in system:
+        if '"outcome"' in system:
             self.workflow_reviewer_calls += 1
             return _completion(_workflow_review(self.review_outcome))
         if "risk_summary" in system:
@@ -340,6 +342,7 @@ async def build_offline_controlled_inventory_runtime(
             reranker_top_k=1,
             parent_top_k=1,
             evidence_max_count=1,
+            evidence_max_chars_per_item=85,
         ),
     )
     await pipeline.initialize()
@@ -424,7 +427,7 @@ async def build_offline_controlled_inventory_runtime(
     mcp_session = OfflineMCPSession(EnterpriseDataToolService(lambda: service))
     monkeypatch.setattr(
         "decision_agent.mcp_client.enterprise_data_client.stdio_client",
-        lambda parameters: _AsyncContext((object(), object())),
+        lambda parameters, **kwargs: _AsyncContext((object(), object())),
     )
     monkeypatch.setattr(
         "decision_agent.mcp_client.enterprise_data_client.ClientSession",
@@ -522,6 +525,13 @@ async def test_accept_runs_real_offline_controlled_inventory_closed_loop(
     )
     assert response.result.route.value == "mixed"
     assert response.result.skill_name == "inventory-risk-diagnosis"
+    data_source, policy_source = response.result.evidence
+    assert data_source.citation == "[D1]" and data_source.tables == ("inventory_snapshots",)
+    assert data_source.rows == (("P-TEST-1", 8, 20),)
+    assert policy_source.citation == "[E1]" and policy_source.parent_id == "parent-test-1"
+    assert "Replenishment evaluation is required" in policy_source.content
+    assert policy_source.content.endswith("according to the inventory policy.")
+    assert not policy_source.display_truncated
     assert (
         response.result.answer is not None
         and "[D1]" in response.result.answer
@@ -580,6 +590,7 @@ async def test_repair_is_fail_closed_without_a_second_skill_or_memory_write(
 
     assert response.result.status.value == "failed"
     assert response.result.error_code == "workflow_repair_not_permitted"
+    assert not response.result.evidence
     assert runtime.transport.planner_calls == runtime.transport.workflow_reviewer_calls == 1
     assert runtime.transport.native_tool_calls == 2
     assert runtime.transport.inventory_synthesis_calls == 1

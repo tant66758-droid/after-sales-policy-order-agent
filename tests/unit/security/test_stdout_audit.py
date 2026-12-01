@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Mandatory stdout audit integrity and failure semantics; no cloud dependencies."""
 
 import io
@@ -7,10 +8,16 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from tests.unit.security.test_provider_policy_and_audit import _context, _event
 
+from decision_agent.application.executor import FormalRequestExecutor
+from decision_agent.application.models import FormalRequest
+from decision_agent.context.conversation_memory import ConversationMemoryProjector
+from decision_agent.coordination.models import CoordinatorResult, CoordinatorStatus
 from decision_agent.observability.cloud_logging import CloudLogMetadata
+from decision_agent.routing.models import RequestRoute
 from decision_agent.security import (
     AuditChainError,
     DataClassification,
+    DefaultDenyAuthorizationPolicy,
     DeterministicProviderRedactor,
     ProviderGovernance,
     ProviderPolicy,
@@ -114,18 +121,9 @@ async def test_governance_denies_before_transport_or_after_completion_audit_fail
     assert "safe response" not in stream.getvalue()
 
 
-@pytest.mark.parametrize("failing", [False, True])
-async def test_actual_executor_blocks_answer_release_when_stdout_audit_fails(failing):
-    from tests.unit.observability.test_executor_instrumentation import (
-        _completed_result,
-        _Coordinator,
-    )
+async def _execute_for_release(result, stream, *, query="private business question", context=None):
+    from tests.unit.observability.test_executor_instrumentation import _Coordinator
 
-    from decision_agent.application.executor import FormalRequestExecutor
-    from decision_agent.application.models import FormalRequest
-    from decision_agent.context.conversation_memory import ConversationMemoryProjector
-
-    stream = FailingStream(fail_on=3) if failing else io.StringIO()
     sink = StdoutAuditSink(metadata=CloudLogMetadata(), stream=stream)
     governance = ProviderGovernance(
         policy=ProviderPolicy.controlled_mixed(),
@@ -133,26 +131,135 @@ async def test_actual_executor_blocks_answer_release_when_stdout_audit_fails(fai
         redactor=DeterministicProviderRedactor(),
     )
     executor = FormalRequestExecutor(
-        coordinator=_Coordinator(_completed_result()),
+        coordinator=_Coordinator(result),
         memory_store=None,
         memory_projector=ConversationMemoryProjector(),
+        authorization_policy=DefaultDenyAuthorizationPolicy(),
         provider_governance=governance,
     )
-    response = await executor.execute(
+    return await executor.execute(
         FormalRequest(
             request_id="request-1",
-            user_query="private business question",
-            security_context=_context(),
+            user_query=query,
+            security_context=_context() if context is None else context,
         )
     )
+
+
+_INSUFFICIENT_EN = "The available Evidence is insufficient to determine the answer."
+_INSUFFICIENT_ZH = "当前授权资料不足，暂时无法确定。"  # noqa: RUF001
+
+
+def _result_without_citations(
+    answer, *, route=RequestRoute.KNOWLEDGE, skill="enterprise-knowledge-qa"
+):
+    return CoordinatorResult(
+        status=CoordinatorStatus.COMPLETED,
+        route=route,
+        skill_name=skill,
+        answer=answer,
+        coordinator_steps=("route_request", "select_skill", "execute_skill"),
+        tool_steps=("validate_selected_tool", "map_result"),
+    )
+
+
+@pytest.mark.parametrize("failing", [False, True])
+@pytest.mark.parametrize("abstains", [False, True])
+async def test_actual_executor_blocks_answer_release_when_stdout_audit_fails(failing, abstains):
+    from tests.unit.observability.test_executor_instrumentation import _completed_result
+
+    result = _result_without_citations(_INSUFFICIENT_EN) if abstains else _completed_result()
+    stream = FailingStream(fail_on=3) if failing else io.StringIO()
+    response = await _execute_for_release(result, stream)
     if failing:
         assert response.result.answer is None and not response.result.citations
         assert response.result.error_code == "response_release_blocked"
     else:
-        assert response.result.answer == "ANSWER_SECRET_DO_NOT_LEAK"
+        assert response.result.answer == result.answer
+        assert response.result.citations == result.citations
         assert (
             json.loads(stream.getvalue().splitlines()[-1])["audit"]["event_type"]
             == "response_release_allowed"
         )
     assert "private business question" not in stream.getvalue()
-    assert "ANSWER_SECRET_DO_NOT_LEAK" not in stream.getvalue()
+    assert result.answer not in stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("route", "skill", "tool", "answer"),
+    [
+        (
+            RequestRoute.KNOWLEDGE,
+            "enterprise-knowledge-qa",
+            "run_knowledge_agent",
+            _INSUFFICIENT_ZH,
+        ),
+        (
+            RequestRoute.DATA,
+            "enterprise-data-analysis",
+            "run_data_agent",
+            "当前授权数据不足，暂时无法确定。",  # noqa: RUF001
+        ),
+    ],
+)
+async def test_chinese_abstention_is_returned_without_fabricated_citations(
+    route, skill, tool, answer
+):
+    context = _context().model_copy(
+        update={
+            "allowed_scenarios": frozenset({route.value}),
+            "allowed_skills": frozenset({skill}),
+            "allowed_tools": frozenset({tool}),
+        }
+    )
+    response = await _execute_for_release(
+        _result_without_citations(answer, route=route, skill=skill),
+        io.StringIO(),
+        query="查询授权资料中没有的内容",
+        context=context,
+    )
+    assert response.result.status is CoordinatorStatus.COMPLETED
+    assert response.result.answer == answer
+    assert response.result.citations == []
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        _result_without_citations("The warranty is 36 months."),
+        _result_without_citations(_INSUFFICIENT_EN + " The warranty is 36 months."),
+        _result_without_citations(
+            _INSUFFICIENT_EN, route=RequestRoute.DATA, skill="enterprise-data-analysis"
+        ),
+        _result_without_citations(_INSUFFICIENT_EN, skill="different-knowledge-skill"),
+        CoordinatorResult(status=CoordinatorStatus.UNSUPPORTED, route=RequestRoute.UNSUPPORTED),
+        CoordinatorResult(
+            status=CoordinatorStatus.UNSUPPORTED,
+            route=RequestRoute.UNSUPPORTED,
+            answer="The refund was approved.",
+            coordinator_steps=("route_request", "short_circuit_unsupported"),
+        ),
+    ],
+)
+async def test_executor_still_blocks_unverified_uncited_results(result):
+    stream = io.StringIO()
+    response = await _execute_for_release(result, stream)
+    assert response.result.error_code == "response_release_blocked"
+    assert response.result.answer is None and not response.result.citations
+    assert (
+        json.loads(stream.getvalue().splitlines()[-1])["audit"]["event_type"]
+        == "response_release_blocked"
+    )
+
+
+async def test_unauthorized_request_cannot_release_an_abstention():
+    context = _context().model_copy(update={"request_id": "different-request"})
+    stream = io.StringIO()
+    response = await _execute_for_release(
+        _result_without_citations(_INSUFFICIENT_EN), stream, context=context
+    )
+    assert response.result.error_code == "response_release_blocked"
+    assert response.result.answer is None
+    assert [json.loads(line)["audit"]["event_type"] for line in stream.getvalue().splitlines()] == [
+        "response_release_blocked"
+    ]

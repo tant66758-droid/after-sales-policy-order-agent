@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Stable HTTP contracts for the formal Agent execution boundary."""
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from decision_agent.application import (
     MemorySummarizationStatus,
 )
 from decision_agent.coordination.models import CoordinatorStatus
+from decision_agent.domain.citation_evidence import CitationEvidence
 from decision_agent.observability import TraceSummary
 from decision_agent.routing.models import RequestRoute
 from decision_agent.security import SecurityContext
@@ -76,6 +78,9 @@ class AgentExecutionResponse(BaseModel):
     skill: str | None
     answer: str | None
     citations: list[str]
+    evidence: list[CitationEvidence] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     error_code: str | None
     memory_context_status: MemoryContextStatus
     memory_persistence_status: MemoryPersistenceStatus
@@ -93,6 +98,7 @@ class AgentExecutionResponse(BaseModel):
             skill=result.skill_name,
             answer=result.answer,
             citations=list(result.citations),
+            evidence=list(result.evidence),
             error_code=result.error_code,
             memory_context_status=response.memory_context_status,
             memory_persistence_status=response.memory_persistence_status,

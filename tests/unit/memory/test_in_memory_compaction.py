@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Atomic rolling-summary compaction tests for the local session-memory store."""
 
 from __future__ import annotations
@@ -31,13 +32,19 @@ class Clock:
         self.now += timedelta(seconds=seconds)
 
 
-def turn(index: int, *, session_id: str = "session-1") -> SessionTurn:
+def turn(
+    index: int,
+    *,
+    session_id: str = "session-1",
+    active_order_number: str | None = None,
+) -> SessionTurn:
     return SessionTurn(
         session_id=session_id,
         turn_id=f"turn-{index}",
         request_id=f"request-{index}",
         user_text="USER_SECRET_BODY_DO_NOT_LEAK",
         assistant_text="ASSISTANT_SECRET_BODY_DO_NOT_LEAK",
+        active_order_number=active_order_number,
         created_at=datetime(2026, 7, 24, tzinfo=UTC),
     )
 
@@ -82,6 +89,18 @@ def test_first_compact_preserves_summary_and_newest_turns() -> None:
     assert result.version == 4
     assert result.summary == summary()
     assert [item.turn_id for item in result.turns] == ["turn-3"]
+
+
+def test_compaction_preserves_structured_order_reference() -> None:
+    memory = store()
+    for index in range(1, 4):
+        memory.append_turn(
+            turn(index, active_order_number="SO-2026-0401"), expected_version=index - 1
+        )
+
+    result = memory.compact(summary(), ("turn-1", "turn-2"), expected_version=3)
+
+    assert result.active_order_number == "SO-2026-0401"
 
 
 def test_compact_refreshes_ttl_but_idempotent_retry_does_not() -> None:

@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Server-owned, least-privilege local demo over the formal configured runtime."""
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from decision_agent.config import Settings
 from decision_agent.security import (
     DataScope,
     KnowledgeScope,
+    OrderStatusScope,
     SecurityContext,
     SessionScope,
     build_security_context,
@@ -35,6 +37,7 @@ class DemoCase(StrEnum):
 
     KNOWLEDGE = "knowledge"
     DATA = "data"
+    ORDERS = "orders"
     MIXED = "mixed"
 
 
@@ -57,7 +60,22 @@ DEMO_SPECIFICATIONS: Mapping[DemoCase, DemoSpecification] = MappingProxyType(
             workflow="direct",
             skill="enterprise-knowledge-qa",
             tools=frozenset({"run_knowledge_agent"}),
-            document_ids=frozenset({"DOC-ORG-001", "DOC-AGENT-001"}),
+            document_ids=frozenset(
+                {
+                    "DOC-AGENT-001",
+                    "DOC-CS-001",
+                    "DOC-CS-002",
+                    "DOC-FIN-001",
+                    "DOC-HR-001",
+                    "DOC-INV-001",
+                    "DOC-ORG-001",
+                    "DOC-PROC-001",
+                    "DOC-PROC-002",
+                    "DOC-SALES-001",
+                    "DOC-SALES-002",
+                    "DOC-SEC-001",
+                }
+            ),
             data_resources=frozenset(),
         ),
         DemoCase.DATA: DemoSpecification(
@@ -67,7 +85,18 @@ DEMO_SPECIFICATIONS: Mapping[DemoCase, DemoSpecification] = MappingProxyType(
             skill="enterprise-data-analysis",
             tools=frozenset({"run_data_agent"}),
             document_ids=frozenset(),
-            data_resources=frozenset({"products", "inventory_snapshots"}),
+            data_resources=frozenset(
+                {"products", "inventory_snapshots", "purchase_orders", "suppliers"}
+            ),
+        ),
+        DemoCase.ORDERS: DemoSpecification(
+            question="Has order SO-2026-0401 shipped, and what is its current refund status?",
+            scenario="data",
+            workflow="direct",
+            skill="enterprise-data-analysis",
+            tools=frozenset({"run_data_agent"}),
+            document_ids=frozenset(),
+            data_resources=frozenset(),
         ),
         DemoCase.MIXED: DemoSpecification(
             question=(
@@ -143,6 +172,7 @@ def build_demo_security_context(
             allowed_query_capabilities=frozenset({"read"}),
         )
         if data_resources
+        or any(specification.scenario == "data" for specification in specifications)
         else None
     )
     knowledge_scope = (
@@ -150,6 +180,11 @@ def build_demo_security_context(
             tenant_id=_DEMO_TENANT,
             allowed_namespaces=frozenset({_KNOWLEDGE_NAMESPACE}),
             allowed_document_ids=document_ids,
+            mixed_allowed_document_ids=(
+                DEMO_SPECIFICATIONS[DemoCase.MIXED].document_ids
+                if DemoCase.MIXED in selected_cases
+                else None
+            ),
         )
         if document_ids
         else None
@@ -165,6 +200,9 @@ def build_demo_security_context(
             tool for specification in specifications for tool in specification.tools
         ),
         data_scope=data_scope,
+        order_status_scope=(
+            OrderStatusScope(tenant_id=_DEMO_TENANT) if DemoCase.ORDERS in selected_cases else None
+        ),
         knowledge_scope=knowledge_scope,
         session_scope=(
             SessionScope(tenant_id=_DEMO_TENANT, subject_id=_DEMO_SUBJECT)

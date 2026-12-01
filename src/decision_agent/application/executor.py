@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """One-read Session Memory facade ahead of the existing Coordinator."""
 
 from __future__ import annotations
@@ -16,7 +17,14 @@ from decision_agent.application.models import (
 from decision_agent.application.turn_identity import derive_turn_id
 from decision_agent.context.conversation_memory import ConversationMemoryProjector
 from decision_agent.coordination import Coordinator
+from decision_agent.coordination.guidance import guidance_reply
 from decision_agent.coordination.models import CoordinatorResult, CoordinatorStatus
+from decision_agent.data.order_status import (
+    extract_order_numbers,
+    is_current_order_status_question,
+    resolve_session_order_number,
+)
+from decision_agent.domain.abstention import DATA_ABSTENTION, KNOWLEDGE_ABSTENTION
 from decision_agent.exceptions import DecisionAgentError
 from decision_agent.memory import (
     RollingSummaryGenerationError,
@@ -42,6 +50,7 @@ from decision_agent.observability import (
     new_trace_id,
 )
 from decision_agent.observability.models import RequestTrace
+from decision_agent.routing.models import GuidanceKind, RequestRoute
 from decision_agent.security import (
     AuthorizationPolicy,
     ProviderGovernance,
@@ -125,6 +134,22 @@ class FormalRequestExecutor:
                 response = self._authorization_failure_response(request, denial, trace, root_span)
             elif scoped_request.session_id is None or self._memory_store is None:
                 trace.memory_not_requested(parent_context=root_span)
+                order_number = resolve_session_order_number(
+                    current_query=scoped_request.user_query,
+                    snapshot_order_number=None,
+                    prior_user_messages=(),
+                )
+                scoped_request = _with_order_context(
+                    scoped_request,
+                    order_number=order_number,
+                    order_status_intent=is_current_order_status_question(
+                        scoped_request.user_query,
+                        has_session_order=order_number is not None,
+                    ),
+                    order_reference_ambiguous=(
+                        len(extract_order_numbers(scoped_request.user_query)) > 1
+                    ),
+                )
                 response = await self._execute_without_memory(scoped_request, trace, root_span)
             else:
                 response = await self._execute_with_memory(scoped_request, trace, root_span)
@@ -164,11 +189,21 @@ class FormalRequestExecutor:
         """Prevent an answer from crossing the formal boundary without durable approval."""
         if self._provider_governance is None or request.security_context is None:
             return response
-        allowed = (
-            response.result.status is CoordinatorStatus.COMPLETED
-            and response.result.answer is not None
-            and bool(response.result.citations)
+        result = response.result
+        fixed_abstention = (
+            result.route is RequestRoute.KNOWLEDGE
+            and result.skill_name == "enterprise-knowledge-qa"
+            and result.answer in KNOWLEDGE_ABSTENTION
+        ) or (
+            result.route is RequestRoute.DATA
+            and result.skill_name == "enterprise-data-analysis"
+            and result.answer in DATA_ABSTENTION
         )
+        allowed = (
+            result.status is CoordinatorStatus.COMPLETED
+            and result.answer is not None
+            and (bool(result.citations) or fixed_abstention)
+        ) or _is_workspace_guidance(result, request)
         try:
             self._provider_governance.audit_for_request(
                 request_id=request.request_id,
@@ -234,9 +269,23 @@ class FormalRequestExecutor:
             attributes={"result_count": len(snapshot.turns), "success": True},
         )
 
+        order_number = resolve_session_order_number(
+            current_query=request.user_query,
+            snapshot_order_number=snapshot.active_order_number,
+            prior_user_messages=tuple(turn.user_text for turn in snapshot.turns),
+        )
+        scoped_request = _with_order_context(
+            request,
+            order_number=order_number,
+            order_status_intent=is_current_order_status_question(
+                request.user_query,
+                has_session_order=order_number is not None,
+            ),
+            order_reference_ambiguous=(len(extract_order_numbers(request.user_query)) > 1),
+        )
         projection = self._memory_projector.project(snapshot)
         result = await self._execute_coordinator(
-            request=request,
+            request=scoped_request,
             conversation_memory=projection,
             trace=trace,
             request_span=request_span,
@@ -255,6 +304,7 @@ class FormalRequestExecutor:
             request=request,
             result=result,
             snapshot=snapshot,
+            active_order_number=order_number,
             trace=trace,
             request_span=request_span,
         )
@@ -359,6 +409,7 @@ class FormalRequestExecutor:
         request: FormalRequest,
         result: CoordinatorResult,
         snapshot: SessionMemorySnapshot,
+        active_order_number: str | None,
         trace: TraceExecution,
         request_span: TraceContext | None,
     ) -> tuple[MemoryPersistenceStatus, SessionMemorySnapshot | None]:
@@ -383,6 +434,7 @@ class FormalRequestExecutor:
                 request_id=request.request_id,
                 user_text=request.user_query,
                 assistant_text=answer,
+                active_order_number=active_order_number,
                 created_at=self._utc_now() if existing_turn is None else existing_turn.created_at,
             )
             write_span = trace.start_span(
@@ -575,7 +627,9 @@ class FormalRequestExecutor:
         ):
             self._provider_governance.audit(event_type="workflow_started", outcome="started")
             result = await self._coordinator.execute(**kwargs)  # type: ignore[arg-type]
-            completed = result.status is CoordinatorStatus.COMPLETED
+            completed = result.status is CoordinatorStatus.COMPLETED or _is_workspace_guidance(
+                result, request
+            )
             event_type = "workflow_completed" if completed else "workflow_failed"
             self._provider_governance.audit(
                 event_type=event_type,
@@ -637,6 +691,22 @@ class FormalRequestExecutor:
         )
 
 
+def _is_workspace_guidance(result: CoordinatorResult, request: FormalRequest) -> bool:
+    return (
+        result.status is CoordinatorStatus.UNSUPPORTED
+        and result.route is RequestRoute.UNSUPPORTED
+        and result.skill_name is None
+        and result.error_code is None
+        and not result.tool_steps
+        and not result.citations
+        and result.coordinator_steps[-1:] == ("short_circuit_unsupported",)
+        and any(
+            result.answer == guidance_reply(kind, request.user_query, request.security_context)
+            for kind in GuidanceKind
+        )
+    )
+
+
 def _default_trace_collector(request: FormalRequest) -> TraceCollector:
     """Create one server-owned, request-local collector without retaining request content."""
     context = TraceContext.create(
@@ -658,6 +728,26 @@ def _safe_execution_error_code(error: Exception) -> str:
     if isinstance(error, DecisionAgentError):
         return error.code
     return _REQUEST_EXECUTION_FAILURE_CODE
+
+
+def _with_order_context(
+    request: FormalRequest,
+    *,
+    order_number: str | None,
+    order_status_intent: bool,
+    order_reference_ambiguous: bool,
+) -> FormalRequest:
+    """Attach only a server-derived session reference to this request's security context."""
+    if request.security_context is None:
+        return request
+    security_context = request.security_context.model_copy(
+        update={
+            "session_order_number": order_number,
+            "order_status_intent": order_status_intent,
+            "order_reference_ambiguous": order_reference_ambiguous,
+        }
+    )
+    return request.model_copy(update={"security_context": security_context})
 
 
 def _record_memory_not_requested(

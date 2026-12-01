@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Structured final answers grounded only in successful Data Evidence."""
 
 from __future__ import annotations
@@ -35,7 +36,8 @@ from decision_agent.providers import (
 
 _CITATION = re.compile(r"^\[D[1-9][0-9]*\]$")
 _INLINE = re.compile(r"\[[^\[\]]+\]")
-_BARE_DATA_EVIDENCE = re.compile(r"(?<!\[)\bD[1-9][0-9]*\b(?!\])")
+# A suffix inside a hyphenated product identifier such as DRIVE-D1 is business data.
+_BARE_DATA_EVIDENCE = re.compile(r"(?<!\[)(?<![A-Za-z0-9]-)\bD[1-9][0-9]*\b(?!\])")
 _SAFE_COLUMN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _MAX_PROVIDER_RECORDS = 8
 _MAX_PROVIDER_COLUMNS = 12

@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Executable single-domain Skill for enterprise data analysis."""
 
 from __future__ import annotations
@@ -202,6 +203,7 @@ class EnterpriseDataAnalysisSkill:
             route=decision.route,
             answer=runtime_result.answer,
             citations=runtime_result.citations,
+            evidence=runtime_result.evidence,
             executed_steps=(*steps, "validate_selected_tool", "map_result"),
             selected_tool=runtime_result.selected_tool,
         )

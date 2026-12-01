@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """One-tool native OpenAI-compatible function-calling runtime."""
 
 from __future__ import annotations
@@ -134,10 +135,17 @@ class OpenAICompatibleNativeToolCallingModel:
         *,
         messages: list[dict[str, object]],
         response_format: dict[str, str],
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         """Send one non-tool Chat Completions request through the same safe boundary."""
+        if max_tokens is not None and (
+            not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens <= 0
+        ):
+            raise ValueError("max_tokens must be a positive integer")
         try:
-            return await asyncio.to_thread(self._post, messages, None, None, response_format)
+            return await asyncio.to_thread(
+                self._post, messages, None, None, response_format, max_tokens
+            )
         except NativeToolCallingError:
             raise
         except HTTPError as exc:
@@ -155,11 +163,12 @@ class OpenAICompatibleNativeToolCallingModel:
         tools: list[dict[str, object]] | None,
         tool_choice: str | None,
         response_format: dict[str, str] | None,
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         body: dict[str, object] = {
             "model": self._model_name,
             "temperature": 0,
-            "max_tokens": 800,
+            "max_tokens": 800 if max_tokens is None else max_tokens,
             "messages": messages,
         }
         if tools is not None:
@@ -441,7 +450,7 @@ async def run_native_tool_calling(
         {
             "role": "tool",
             "tool_call_id": call.tool_call_id,
-            "content": json.dumps(tool_result.model_dump(), ensure_ascii=False),
+            "content": json.dumps(tool_result.model_dump(exclude={"evidence"}), ensure_ascii=False),
         },
         {
             "role": "system",
@@ -610,6 +619,7 @@ async def run_native_tool_calling(
         tool_call_id=call.tool_call_id,
         answer=tool_result.answer,
         citations=tool_result.citations,
+        evidence=tool_result.evidence,
         steps=2,
     )
 

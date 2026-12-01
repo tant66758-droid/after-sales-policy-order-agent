@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Central default-deny authorization policy with safe decision events."""
 
 from __future__ import annotations
@@ -87,11 +88,16 @@ class DefaultDenyAuthorizationPolicy:
             raise SecurityAuthorizationError(SecurityErrorCode.DATA_SCOPE_MISSING)
         if scope.tenant_id != context.principal.tenant_id:
             raise SecurityAuthorizationError(SecurityErrorCode.TENANT_SCOPE_MISMATCH)
+        order_scope_matches = (
+            context.order_status_scope is not None
+            and context.order_status_scope.tenant_id == context.principal.tenant_id
+        )
         return self._scope_event(
             context=context,
             action="access_data_scope",
             resource_type="data_scope",
-            allowed=scope.permits(domain=domain) and bool(scope.allowed_resources),
+            allowed=scope.permits(domain=domain)
+            and (bool(scope.allowed_resources) or order_scope_matches),
             denied_code=SecurityErrorCode.DATA_SCOPE_VIOLATION,
             scope_version=scope.scope_version,
         )

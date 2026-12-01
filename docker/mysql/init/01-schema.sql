@@ -1,3 +1,4 @@
+-- Modified by tant66758-droid for the after-sales policy and order agent.
 SET NAMES utf8mb4;
 USE enterprise_operations;
 
@@ -21,10 +22,29 @@ CREATE TABLE suppliers (
 
 CREATE TABLE sales_orders (
     sales_order_id VARCHAR(20) PRIMARY KEY,
+    tenant_id VARCHAR(128) NOT NULL,
+    owner_subject_id VARCHAR(128) NOT NULL,
     order_number VARCHAR(40) NOT NULL UNIQUE,
     order_date DATE NOT NULL,
     status VARCHAR(20) NOT NULL,
-    CONSTRAINT chk_sales_orders_status CHECK (status IN ('confirmed', 'shipped', 'completed', 'cancelled'))
+    CONSTRAINT chk_sales_orders_status CHECK (status IN ('confirmed', 'shipped', 'completed', 'cancelled')),
+    INDEX idx_sales_orders_owner_order (tenant_id, owner_subject_id, order_number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE sales_order_status_history (
+    sales_order_status_history_id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    sales_order_id VARCHAR(20) NOT NULL,
+    status_type VARCHAR(20) NOT NULL,
+    status VARCHAR(30) NOT NULL,
+    changed_at DATETIME(6) NOT NULL,
+    CONSTRAINT fk_sales_order_status_history_order FOREIGN KEY (sales_order_id)
+        REFERENCES sales_orders(sales_order_id),
+    CONSTRAINT chk_sales_order_status_history_type CHECK (status_type IN ('fulfillment', 'refund')),
+    CONSTRAINT chk_sales_order_status_history_value CHECK (
+        (status_type = 'fulfillment' AND status IN ('confirmed', 'processing', 'shipped', 'delivered', 'cancelled'))
+        OR (status_type = 'refund' AND status IN ('none', 'requested', 'reviewing', 'approved', 'rejected', 'refunded'))
+    ),
+    INDEX idx_sales_order_status_current (sales_order_id, status_type, changed_at, sales_order_status_history_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE sales_order_items (

@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Safe public results shared by the Coordinator and executable Skills."""
 
 from __future__ import annotations
@@ -7,6 +8,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from decision_agent.domain.citation_evidence import CitationEvidence
 from decision_agent.routing.models import RequestRoute
 
 _KNOWLEDGE_CITATION = re.compile(r"^\[E\d+\]$")
@@ -40,6 +42,7 @@ class SkillResult(BaseModel):
     route: RequestRoute
     answer: str | None = Field(default=None, max_length=8_000)
     citations: list[str] = Field(default_factory=list)
+    evidence: list[CitationEvidence] = Field(default_factory=list, max_length=32)
     executed_steps: tuple[str, ...] = Field(default_factory=tuple, max_length=8)
     selected_tool: str | None = Field(default=None, max_length=120)
     error_code: str | None = Field(default=None, max_length=120)
@@ -83,9 +86,12 @@ class SkillResult(BaseModel):
                 citations_valid = False
             if not citations_valid:
                 raise ValueError("completed SkillResult has invalid route citations")
+            if any(item.citation not in self.citations for item in self.evidence):
+                raise ValueError("Skill evidence must map to a returned citation")
         elif (
             self.answer is not None
             or self.citations
+            or self.evidence
             or self.selected_tool is not None
             or self.error_code is None
         ):
@@ -103,6 +109,7 @@ class CoordinatorResult(BaseModel):
     skill_name: str | None = Field(default=None, max_length=120)
     answer: str | None = Field(default=None, max_length=8_000)
     citations: list[str] = Field(default_factory=list)
+    evidence: list[CitationEvidence] = Field(default_factory=list, max_length=32)
     coordinator_steps: tuple[str, ...] = Field(default_factory=tuple, max_length=6)
     tool_steps: tuple[str, ...] = Field(default_factory=tuple, max_length=8)
     error_code: str | None = Field(default=None, max_length=120)
@@ -129,10 +136,13 @@ class CoordinatorResult(BaseModel):
         elif (
             self.answer is not None
             or self.citations
+            or self.evidence
             or self.skill_name is not None
             or self.error_code is None
         ):
             raise ValueError(
                 "failed CoordinatorResult cannot expose output and requires error_code"
             )
+        if any(item.citation not in self.citations for item in self.evidence):
+            raise ValueError("Coordinator evidence must map to a returned citation")
         return self

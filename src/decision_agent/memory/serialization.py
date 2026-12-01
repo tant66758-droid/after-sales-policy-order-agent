@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Strict versioned JSON serialization for Redis session-memory values."""
 
 from __future__ import annotations
@@ -9,12 +10,16 @@ from typing import Any
 from decision_agent.memory.models import SessionMemorySnapshot, SessionSummary, SessionTurn
 from decision_agent.memory.store import SessionMemoryCorruptionError
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 _V1_STATE_FIELDS = frozenset({"schema_version", "session_id", "version", "turns"})
 _V2_STATE_FIELDS = frozenset({"schema_version", "session_id", "version", "summary", "turns"})
-_TURN_FIELDS = frozenset(
+_V3_STATE_FIELDS = frozenset(
+    {"schema_version", "session_id", "version", "summary", "turns", "active_order_number"}
+)
+_LEGACY_TURN_FIELDS = frozenset(
     {"session_id", "turn_id", "request_id", "user_text", "assistant_text", "created_at"}
 )
+_TURN_FIELDS = _LEGACY_TURN_FIELDS | frozenset({"active_order_number"})
 _SUMMARY_FIELDS = frozenset(
     {
         "session_id",
@@ -36,6 +41,7 @@ def serialize_session_snapshot(snapshot: SessionMemorySnapshot) -> str:
         "session_id": snapshot.session_id,
         "version": snapshot.version,
         "summary": None if snapshot.summary is None else _serialize_summary(snapshot.summary),
+        "active_order_number": snapshot.active_order_number,
         "turns": [
             {
                 "session_id": turn.session_id,
@@ -43,6 +49,7 @@ def serialize_session_snapshot(snapshot: SessionMemorySnapshot) -> str:
                 "request_id": turn.request_id,
                 "user_text": turn.user_text,
                 "assistant_text": turn.assistant_text,
+                "active_order_number": turn.active_order_number,
                 "created_at": turn.created_at.isoformat(),
             }
             for turn in snapshot.turns
@@ -63,13 +70,18 @@ def deserialize_session_snapshot(
         if not isinstance(value, dict):
             raise ValueError("invalid state fields")
         schema_version = value.get("schema_version")
+        legacy_turns = schema_version in {1, 2}
         if schema_version == 1:
             if frozenset(value) != _V1_STATE_FIELDS:
                 raise ValueError("invalid v1 state fields")
             summary = None
-        elif schema_version == _SCHEMA_VERSION:
+        elif schema_version == 2:
             if frozenset(value) != _V2_STATE_FIELDS:
                 raise ValueError("invalid v2 state fields")
+            summary = _deserialize_summary(value.get("summary"), expected_session_id)
+        elif schema_version == _SCHEMA_VERSION:
+            if frozenset(value) != _V3_STATE_FIELDS:
+                raise ValueError("invalid v3 state fields")
             summary = _deserialize_summary(value.get("summary"), expected_session_id)
         else:
             raise ValueError("unsupported schema")
@@ -81,7 +93,7 @@ def deserialize_session_snapshot(
             raise ValueError("invalid version")
         if not isinstance(turns_value, list):
             raise ValueError("invalid turns")
-        turns = tuple(_deserialize_turn(item) for item in turns_value)
+        turns = tuple(_deserialize_turn(item, legacy=legacy_turns) for item in turns_value)
         if any(turn.session_id != expected_session_id for turn in turns):
             raise ValueError("turn session mismatch")
         return SessionMemorySnapshot(
@@ -89,14 +101,16 @@ def deserialize_session_snapshot(
             version=version,
             turns=turns,
             summary=summary,
+            active_order_number=(None if legacy_turns else value.get("active_order_number")),
             expires_at=expires_at,
         )
     except (TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError):
         raise SessionMemoryCorruptionError(session_id=expected_session_id) from None
 
 
-def _deserialize_turn(value: Any) -> SessionTurn:
-    if not isinstance(value, dict) or frozenset(value) != _TURN_FIELDS:
+def _deserialize_turn(value: Any, *, legacy: bool) -> SessionTurn:
+    expected_fields = _LEGACY_TURN_FIELDS if legacy else _TURN_FIELDS
+    if not isinstance(value, dict) or frozenset(value) != expected_fields:
         raise ValueError("invalid turn fields")
     created_at = value.get("created_at")
     if not isinstance(created_at, str):
@@ -107,6 +121,7 @@ def _deserialize_turn(value: Any) -> SessionTurn:
         request_id=value.get("request_id"),
         user_text=value.get("user_text"),
         assistant_text=value.get("assistant_text"),
+        active_order_number=None if legacy else value.get("active_order_number"),
         created_at=datetime.fromisoformat(created_at),
     )
 

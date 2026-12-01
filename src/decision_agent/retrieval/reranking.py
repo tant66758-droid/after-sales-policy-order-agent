@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Lazy, typed CrossEncoder reranking without retrieval-store dependencies."""
 
 from __future__ import annotations
@@ -160,13 +161,7 @@ class SentenceTransformerCrossEncoderReranker:
     async def rerank(
         self, query: str, candidates: Sequence[RerankCandidate], *, top_k: int | None = None
     ) -> list[RerankedResult]:
-        if not isinstance(query, str) or not query.strip():
-            raise RetrievalValidationError("reranker query cannot be empty or whitespace")
-        if top_k is not None and (
-            isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0
-        ):
-            raise RetrievalValidationError("reranker top_k must be a positive integer")
-        copied = self._validate_candidates(candidates)
+        copied = validate_rerank_request(query, candidates, top_k)
         if not copied:
             return []
         model = await self._get_model()
@@ -188,58 +183,55 @@ class SentenceTransformerCrossEncoderReranker:
             raise RerankerInferenceError("cross-encoder returned non-numeric scores") from exc
         except Exception as exc:
             raise RerankerInferenceError("cross-encoder prediction failed") from exc
-        if len(scores) != len(copied) or not all(math.isfinite(score) for score in scores):
-            raise RerankerInferenceError("cross-encoder returned invalid score output")
-        ranked = sorted(
-            zip(copied, scores, strict=True),
-            key=lambda pair: (
-                -pair[1],
-                pair[0].upstream_rank,
-                pair[0].document_id,
-                pair[0].candidate_id or "",
-                pair[0].record_id or "",
-            ),
-        )
-        limit = len(ranked) if top_k is None else min(top_k, len(ranked))
-        return [
-            RerankedResult(
-                final_rank=rank,
-                document_id=item.document_id,
-                candidate_id=item.candidate_id,
-                content=item.content,
-                reranker_score=score,
-                upstream_rank=item.upstream_rank,
-                record_id=item.record_id,
-                upstream_score=item.upstream_score,
-                metadata=item.model_copy(deep=True).metadata,
-                provenance=item.model_copy(deep=True).provenance,
-            )
-            for rank, (item, score) in enumerate(ranked[:limit], start=1)
-        ]
+        return rank_scored_candidates(copied, scores, top_k)
 
-    @staticmethod
-    def _validate_candidates(candidates: Sequence[RerankCandidate]) -> list[RerankCandidate]:
-        if candidates is None or isinstance(candidates, (str, bytes)):
-            raise RetrievalValidationError("reranker candidates must be a sequence")
-        try:
-            copied = [
-                RerankCandidate.model_validate(item.model_dump(mode="python"))
-                for item in candidates
-            ]
-        except (AttributeError, ValidationError) as exc:
-            raise RetrievalValidationError("reranker candidates are invalid") from exc
-        ids = [item.candidate_id or item.document_id for item in copied]
-        if len(ids) != len(set(ids)):
-            identity_name = (
-                "document_id"
-                if all(item.candidate_id is None for item in copied)
-                else "candidate identity"
-            )
-            raise RetrievalValidationError(
-                f"reranker candidates contain duplicate {identity_name} values"
-            )
-        if [item.upstream_rank for item in copied] != list(range(1, len(copied) + 1)):
-            raise RetrievalValidationError(
-                "reranker upstream ranks must be consecutive and start at one"
-            )
-        return copied
+
+def validate_rerank_request(
+    query: str, candidates: Sequence[RerankCandidate], top_k: int | None
+) -> list[RerankCandidate]:
+    if not isinstance(query, str) or not query.strip():
+        raise RetrievalValidationError("reranker query cannot be empty or whitespace")
+    if top_k is not None and (isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0):
+        raise RetrievalValidationError("reranker top_k must be a positive integer")
+    if candidates is None or isinstance(candidates, (str, bytes)):
+        raise RetrievalValidationError("reranker candidates must be a sequence")
+    try:
+        copied = [
+            RerankCandidate.model_validate(item.model_dump(mode="python")) for item in candidates
+        ]
+    except (AttributeError, ValidationError) as exc:
+        raise RetrievalValidationError("reranker candidates are invalid") from exc
+    ids = [item.candidate_id or item.document_id for item in copied]
+    if len(ids) != len(set(ids)):
+        identity_name = (
+            "document_id"
+            if all(item.candidate_id is None for item in copied)
+            else "candidate identity"
+        )
+        raise RetrievalValidationError(
+            f"reranker candidates contain duplicate {identity_name} values"
+        )
+    if [item.upstream_rank for item in copied] != list(range(1, len(copied) + 1)):
+        raise RetrievalValidationError(
+            "reranker upstream ranks must be consecutive and start at one"
+        )
+    return copied
+
+
+def rank_scored_candidates(
+    candidates: Sequence[RerankCandidate], scores: Sequence[float], top_k: int | None
+) -> list[RerankedResult]:
+    if len(scores) != len(candidates) or not all(math.isfinite(score) for score in scores):
+        raise RerankerInferenceError("reranker returned invalid score output")
+    ranked = sorted(
+        zip(candidates, scores, strict=True),
+        key=lambda pair: (-pair[1], pair[0].upstream_rank),
+    )
+    return [
+        RerankedResult(
+            **item.model_dump(),
+            final_rank=rank,
+            reranker_score=score,
+        )
+        for rank, (item, score) in enumerate(ranked[:top_k], start=1)
+    ]

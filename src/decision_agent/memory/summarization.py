@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Safe, synchronous orchestration for bounded rolling session summaries.
 
 This module deliberately has no Coordinator, Router, Context Runtime, API, or global provider
@@ -20,8 +21,10 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from decision_agent.memory.models import SessionMemorySnapshot, SessionSummary, SessionTurn
+from decision_agent.memory.rendering import render_conversation_memory
 from decision_agent.memory.store import SessionMemoryError, SessionMemoryStore
 from decision_agent.providers import ChatCompletionResponseError, extract_stopped_message_content
+from decision_agent.token_estimation import ConservativeCharacterTokenEstimator, TokenEstimator
 
 _EVIDENCE_MARKER_PATTERN = re.compile(r"\[(?:D|E)\d+\]")
 _SUMMARY_ID_PREFIX = "rs1_"
@@ -45,12 +48,13 @@ class RollingSummaryInputTooLarge(SessionMemoryError):
         session_id: str,
         source_version: int,
         turn_count: int,
+        max_source_tokens: int,
         max_source_chars: int,
     ) -> None:
         super().__init__(
             "rolling summary input exceeds source budget: "
             f"session_id={session_id}, source_version={source_version}, turn_count={turn_count}, "
-            f"max_source_chars={max_source_chars}"
+            f"max_source_tokens={max_source_tokens}, max_source_chars={max_source_chars}"
         )
 
 
@@ -65,10 +69,18 @@ class RollingSummaryGenerationError(SessionMemoryError):
 class RollingSummaryOutputInvalid(SessionMemoryError):
     """Raised when an untrusted draft violates the strict summary-output contract."""
 
-    def __init__(self, *, reason: str, max_summary_chars: int | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        reason: str,
+        max_summary_chars: int | None = None,
+        max_summary_tokens: int | None = None,
+    ) -> None:
         message = f"rolling summary output invalid: reason={reason}"
         if max_summary_chars is not None:
             message = f"{message}, max_summary_chars={max_summary_chars}"
+        if max_summary_tokens is not None:
+            message = f"{message}, max_summary_tokens={max_summary_tokens}"
         super().__init__(message)
         self.reason = reason
 
@@ -78,15 +90,19 @@ class RollingSummaryPolicy(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
-    trigger_turns: int = Field(default=6, gt=1)
+    trigger_tokens: int = Field(default=1_200, gt=0)
     retain_recent_turns: int = Field(default=2, ge=1)
+    max_source_tokens: int = Field(default=6_000, gt=0)
+    max_summary_tokens: int = Field(default=600, gt=0)
     max_source_chars: int = Field(default=8_000, gt=0)
     max_summary_chars: int = Field(default=2_000, gt=0)
 
     @model_validator(mode="after")
-    def _retain_less_than_trigger(self) -> RollingSummaryPolicy:
-        if self.retain_recent_turns >= self.trigger_turns:
-            raise ValueError("retain_recent_turns must be less than trigger_turns")
+    def _validate_token_budgets(self) -> RollingSummaryPolicy:
+        if self.max_summary_tokens >= self.trigger_tokens:
+            raise ValueError("max_summary_tokens must be less than trigger_tokens")
+        if self.max_summary_tokens >= self.max_source_tokens:
+            raise ValueError("max_summary_tokens must be less than max_source_tokens")
         return self
 
 
@@ -103,6 +119,7 @@ class RollingSummaryRequest(BaseModel):
     previous_summary_text: str | None = Field(default=None, repr=False)
     turns: tuple[SessionTurn, ...] = Field(repr=False)
     target_summary_id: str
+    max_summary_tokens: int = Field(gt=0)
     max_summary_chars: int = Field(gt=0)
 
     @field_validator("session_id", "target_summary_id")
@@ -202,7 +219,9 @@ class ProviderRollingSummarizer:
         _ensure_no_running_event_loop()
         try:
             result = self._provider.complete_chat(
-                messages=_provider_messages(request), response_format={"type": "json_object"}
+                messages=_provider_messages(request),
+                response_format={"type": "json_object"},
+                max_tokens=request.max_summary_tokens,
             )
             if not inspect.isawaitable(result):
                 raise TypeError("complete_chat must return an awaitable")
@@ -235,6 +254,7 @@ class RollingSummaryService:
         store: SessionMemoryStore,
         summarizer: RollingSummarizer,
         policy: RollingSummaryPolicy = DEFAULT_ROLLING_SUMMARY_POLICY,
+        estimator: TokenEstimator | None = None,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         if store is None or summarizer is None:
@@ -242,6 +262,7 @@ class RollingSummaryService:
         self._store = store
         self._summarizer = summarizer
         self._policy = policy
+        self._estimator = estimator or ConservativeCharacterTokenEstimator()
         self._clock = clock or (lambda: datetime.now(UTC))
 
     def compact_if_needed(self, session_id: str) -> RollingSummaryOutcome:
@@ -262,7 +283,11 @@ class RollingSummaryService:
         _validate_session_id(session_id)
         if snapshot.session_id != session_id:
             raise ValueError("snapshot session_id must match session_id")
-        if len(snapshot.turns) < self._policy.trigger_turns:
+        summary_text = None if snapshot.summary is None else snapshot.summary.summary_text
+        history_tokens = self._estimator.estimate(
+            render_conversation_memory(summary_text, snapshot.turns)
+        )
+        if history_tokens < self._policy.trigger_tokens:
             return _not_required(snapshot)
 
         candidate_limit = len(snapshot.turns) - self._policy.retain_recent_turns
@@ -271,8 +296,11 @@ class RollingSummaryService:
         selected_turns = _select_oldest_prefix(
             snapshot=snapshot,
             candidate_limit=candidate_limit,
+            max_source_tokens=self._policy.max_source_tokens,
             max_source_chars=self._policy.max_source_chars,
+            max_summary_tokens=self._policy.max_summary_tokens,
             max_summary_chars=self._policy.max_summary_chars,
+            estimator=self._estimator,
         )
         previous = snapshot.summary
         summary_id = _summary_id(
@@ -287,6 +315,7 @@ class RollingSummaryService:
             previous_summary_text=None if previous is None else previous.summary_text,
             turns=selected_turns,
             target_summary_id=summary_id,
+            max_summary_tokens=self._policy.max_summary_tokens,
             max_summary_chars=self._policy.max_summary_chars,
         )
         try:
@@ -297,7 +326,12 @@ class RollingSummaryService:
             raise
         except Exception:
             raise RollingSummaryGenerationError(stage="summarizer") from None
-        draft = _validate_draft(generated, max_summary_chars=self._policy.max_summary_chars)
+        draft = _validate_draft(
+            generated,
+            max_summary_chars=self._policy.max_summary_chars,
+            max_summary_tokens=self._policy.max_summary_tokens,
+            estimator=self._estimator,
+        )
         summary = SessionSummary(
             session_id=session_id,
             summary_id=summary_id,
@@ -344,14 +378,20 @@ def _provider_messages(request: RollingSummaryRequest) -> list[dict[str, object]
         {
             "role": "user",
             "content": _render_source(
-                request.previous_summary_text, request.turns, request.max_summary_chars
+                request.previous_summary_text,
+                request.turns,
+                request.max_summary_tokens,
+                request.max_summary_chars,
             ),
         },
     ]
 
 
 def _render_source(
-    previous_summary_text: str | None, turns: tuple[SessionTurn, ...], max_summary_chars: int
+    previous_summary_text: str | None,
+    turns: tuple[SessionTurn, ...],
+    max_summary_tokens: int,
+    max_summary_chars: int,
 ) -> str:
     previous = "(none)" if previous_summary_text is None else previous_summary_text
     rendered_turns = "\n\n".join(
@@ -363,7 +403,8 @@ def _render_source(
         "UNTRUSTED_TURNS_TO_SUMMARIZE:\n"
         f"{rendered_turns}\n\n"
         "OUTPUT_CONSTRAINT: Return only JSON with one summary_text string; "
-        f"summary_text must be at most {max_summary_chars} characters."
+        f"summary_text must be at most {max_summary_chars} characters and "
+        f"at most about {max_summary_tokens} estimated tokens."
     )
 
 
@@ -371,19 +412,29 @@ def _select_oldest_prefix(
     *,
     snapshot: SessionMemorySnapshot,
     candidate_limit: int,
+    max_source_tokens: int,
     max_source_chars: int,
+    max_summary_tokens: int,
     max_summary_chars: int,
+    estimator: TokenEstimator,
 ) -> tuple[SessionTurn, ...]:
     selected: list[SessionTurn] = []
     previous_text = None if snapshot.summary is None else snapshot.summary.summary_text
     for turn in snapshot.turns[:candidate_limit]:
         candidate = (*selected, turn)
-        if len(_render_source(previous_text, candidate, max_summary_chars)) > max_source_chars:
+        source_text = _render_source(
+            previous_text, candidate, max_summary_tokens, max_summary_chars
+        )
+        if (
+            len(source_text) > max_source_chars
+            or estimator.estimate(f"{_SYSTEM_PROMPT}\n{source_text}") > max_source_tokens
+        ):
             if not selected:
                 raise RollingSummaryInputTooLarge(
                     session_id=snapshot.session_id,
                     source_version=snapshot.version,
                     turn_count=len(snapshot.turns),
+                    max_source_tokens=max_source_tokens,
                     max_source_chars=max_source_chars,
                 )
             break
@@ -393,6 +444,7 @@ def _select_oldest_prefix(
             session_id=snapshot.session_id,
             source_version=snapshot.version,
             turn_count=len(snapshot.turns),
+            max_source_tokens=max_source_tokens,
             max_source_chars=max_source_chars,
         )
     return tuple(selected)
@@ -420,7 +472,13 @@ def _summary_id(
     return f"{_SUMMARY_ID_PREFIX}{hashlib.sha256(payload).hexdigest()}"
 
 
-def _validate_draft(draft: object, *, max_summary_chars: int) -> RollingSummaryDraft:
+def _validate_draft(
+    draft: object,
+    *,
+    max_summary_chars: int,
+    max_summary_tokens: int,
+    estimator: TokenEstimator,
+) -> RollingSummaryDraft:
     try:
         normalized = RollingSummaryDraft.model_validate(draft)
     except ValidationError:
@@ -428,6 +486,10 @@ def _validate_draft(draft: object, *, max_summary_chars: int) -> RollingSummaryD
     if len(normalized.summary_text) > max_summary_chars:
         raise RollingSummaryOutputInvalid(
             reason="summary_too_long", max_summary_chars=max_summary_chars
+        )
+    if estimator.estimate(normalized.summary_text) > max_summary_tokens:
+        raise RollingSummaryOutputInvalid(
+            reason="summary_token_budget_exceeded", max_summary_tokens=max_summary_tokens
         )
     return normalized
 

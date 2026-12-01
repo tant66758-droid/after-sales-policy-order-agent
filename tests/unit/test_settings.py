@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline tests for explicit environment configuration."""
 
 from pathlib import Path
@@ -14,6 +15,8 @@ def isolate_decision_agent_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Restore every Settings-owned environment value after each test."""
     for field_name in Settings.model_fields:
         monkeypatch.delenv(f"DECISION_AGENT_{field_name.upper()}", raising=False)
+    for name in ("DASHSCOPE_API_KEY", "DASHSCOPE_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_settings_fail_clearly_when_app_name_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -255,6 +258,33 @@ def make_settings(**overrides: Any) -> Settings:
     return Settings(app_name="Test Agent", _env_file=None, **overrides)
 
 
+def test_dashscope_settings_accept_provider_alias_and_project_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DECISION_AGENT_RETRIEVAL_PROVIDER", "dashscope")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "synthetic-provider-key")
+    monkeypatch.setenv("DASHSCOPE_BASE_URL", "https://regional.example/compatible-mode/v1")
+    settings = make_settings()
+    assert isinstance(settings.dashscope_api_key, SecretStr)
+    assert settings.dashscope_api_key.get_secret_value() == "synthetic-provider-key"
+    assert settings.dashscope_base_url == "https://regional.example/compatible-mode/v1"
+    assert "synthetic-provider-key" not in settings.model_dump_json()
+    monkeypatch.setenv("DECISION_AGENT_DASHSCOPE_API_KEY", "synthetic-project-key")
+    assert make_settings().dashscope_api_key.get_secret_value() == "synthetic-project-key"
+
+
+def test_dashscope_requires_a_key_and_https_endpoints() -> None:
+    assert make_settings().retrieval_provider == "local"
+    with pytest.raises(ValidationError, match="dashscope_api_key"):
+        make_settings(retrieval_provider="dashscope", dashscope_api_key="")
+    with pytest.raises(ValidationError, match="HTTPS"):
+        make_settings(
+            retrieval_provider="dashscope",
+            dashscope_api_key="offline-dummy",
+            dashscope_rerank_url="http://regional.example/rerank",
+        )
+
+
 def test_production_contract_defaults_preserve_health_only_configuration() -> None:
     settings = make_settings()
 
@@ -270,8 +300,10 @@ def test_production_contract_defaults_preserve_health_only_configuration() -> No
     assert settings.memory_ttl_seconds == 1800
     assert settings.memory_max_turns == 20
     assert settings.memory_summary_enabled is False
-    assert settings.memory_summary_trigger_turns == 6
+    assert settings.memory_summary_trigger_tokens == 1_200
     assert settings.memory_summary_retain_recent_turns == 2
+    assert settings.memory_summary_max_source_tokens == 6_000
+    assert settings.memory_summary_max_summary_tokens == 600
     assert settings.memory_summary_max_source_chars == 8_000
     assert settings.memory_summary_max_summary_chars == 2_000
     assert settings.llm_api_key is settings.llm_base_url is settings.llm_model_name is None
@@ -305,8 +337,10 @@ def test_production_contract_loads_prefixed_environment(
         "MEMORY_TTL_SECONDS": "900",
         "MEMORY_MAX_TURNS": "12",
         "MEMORY_SUMMARY_ENABLED": "true",
-        "MEMORY_SUMMARY_TRIGGER_TURNS": "5",
+        "MEMORY_SUMMARY_TRIGGER_TOKENS": "1500",
         "MEMORY_SUMMARY_RETAIN_RECENT_TURNS": "2",
+        "MEMORY_SUMMARY_MAX_SOURCE_TOKENS": "3000",
+        "MEMORY_SUMMARY_MAX_SUMMARY_TOKENS": "700",
         "MEMORY_SUMMARY_MAX_SOURCE_CHARS": "4000",
         "MEMORY_SUMMARY_MAX_SUMMARY_CHARS": "1000",
     }
@@ -327,8 +361,10 @@ def test_production_contract_loads_prefixed_environment(
     assert settings.memory_ttl_seconds == 900
     assert settings.memory_max_turns == 12
     assert settings.memory_summary_enabled is True
-    assert settings.memory_summary_trigger_turns == 5
+    assert settings.memory_summary_trigger_tokens == 1_500
     assert settings.memory_summary_retain_recent_turns == 2
+    assert settings.memory_summary_max_source_tokens == 3_000
+    assert settings.memory_summary_max_summary_tokens == 700
     assert settings.memory_summary_max_source_chars == 4_000
     assert settings.memory_summary_max_summary_chars == 1_000
 
@@ -438,17 +474,17 @@ def test_memory_modes_reject_conflicting_redis_configuration(
             {
                 "memory_mode": "in_memory",
                 "memory_summary_enabled": True,
-                "memory_summary_retain_recent_turns": 6,
+                "memory_summary_retain_recent_turns": 20,
             },
-            "less than trigger",
+            "less than memory_max_turns",
         ),
         (
             {
                 "memory_mode": "in_memory",
                 "memory_summary_enabled": True,
-                "memory_summary_trigger_turns": 21,
+                "memory_summary_trigger_tokens": 500,
             },
-            "cannot exceed",
+            "less than trigger token budget",
         ),
     ],
 )
@@ -468,8 +504,10 @@ def test_invalid_summary_combinations_are_rejected(
         "memory_redis_timeout_seconds",
         "memory_ttl_seconds",
         "memory_max_turns",
-        "memory_summary_trigger_turns",
+        "memory_summary_trigger_tokens",
         "memory_summary_retain_recent_turns",
+        "memory_summary_max_source_tokens",
+        "memory_summary_max_summary_tokens",
         "memory_summary_max_source_chars",
         "memory_summary_max_summary_chars",
     ],

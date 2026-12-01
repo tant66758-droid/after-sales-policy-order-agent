@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Immutable, content-safe contracts for short-lived session memory."""
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 _EVIDENCE_MARKER_PATTERN = re.compile(r"\[(?:D|E)\d+\]")
+_ORDER_NUMBER_PATTERN = re.compile(r"^SO-[0-9]{4}-[0-9]{4}$")
 
 
 def _nonblank(value: str, field_name: str) -> str:
@@ -32,6 +34,7 @@ class SessionTurn(BaseModel):
     request_id: str
     user_text: str = Field(repr=False)
     assistant_text: str = Field(repr=False)
+    active_order_number: str | None = Field(default=None, repr=False)
     created_at: datetime
 
     @field_validator("session_id", "turn_id", "request_id", "user_text", "assistant_text")
@@ -43,6 +46,13 @@ class SessionTurn(BaseModel):
     @classmethod
     def _utc_created_at(cls, value: datetime) -> datetime:
         return _normalize_utc(value, "created_at")
+
+    @field_validator("active_order_number")
+    @classmethod
+    def _valid_active_order_number(cls, value: str | None) -> str | None:
+        if value is not None and not _ORDER_NUMBER_PATTERN.fullmatch(value):
+            raise ValueError("active_order_number must be a valid order number")
+        return value
 
 
 class SessionSummary(BaseModel):
@@ -97,6 +107,7 @@ class SessionMemorySnapshot(BaseModel):
     version: int = Field(ge=0)
     turns: tuple[SessionTurn, ...] = Field(default=(), repr=False)
     summary: SessionSummary | None = Field(default=None, repr=False)
+    active_order_number: str | None = Field(default=None, repr=False)
     expires_at: datetime | None = None
 
     @field_validator("session_id")
@@ -114,6 +125,13 @@ class SessionMemorySnapshot(BaseModel):
         if self.summary is not None and self.summary.session_id != self.session_id:
             raise ValueError("summary session_id must match snapshot session_id")
         return self
+
+    @field_validator("active_order_number")
+    @classmethod
+    def _valid_active_order_number(cls, value: str | None) -> str | None:
+        if value is not None and not _ORDER_NUMBER_PATTERN.fullmatch(value):
+            raise ValueError("active_order_number must be a valid order number")
+        return value
 
 
 class SessionMemoryPolicy(BaseModel):

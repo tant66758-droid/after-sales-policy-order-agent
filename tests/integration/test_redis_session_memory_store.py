@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Optional Redis contract test; it never discovers a default Redis URL."""
 
 from __future__ import annotations
@@ -78,7 +79,7 @@ def test_redis_store_contract(redis_url: str) -> None:
         assert store.read(session_id).version == 0
         assert store.append_turn(first, expected_version=0).version == 1
         assert store.append_turn(first, expected_version=0).version == 1
-        assert json.loads(client.get(key))["schema_version"] == 2
+        assert json.loads(client.get(key))["schema_version"] == 3
         assert store.append_turn(_turn(session_id, "2"), expected_version=1).version == 2
         assert store.append_turn(_turn(session_id, "3"), expected_version=2).version == 3
         first_summary = _summary(
@@ -111,6 +112,7 @@ def test_redis_store_contract(redis_url: str) -> None:
             "version": 0,
             "turns": (),
             "summary": None,
+            "active_order_number": None,
             "expires_at": None,
         }
 
@@ -137,7 +139,7 @@ def test_redis_store_contract(redis_url: str) -> None:
         )
         assert store.read(v1_session_id).summary is None
         assert store.append_turn(_turn(v1_session_id, "v2"), expected_version=1).version == 2
-        assert json.loads(client.get(v1_key))["schema_version"] == 2
+        assert json.loads(client.get(v1_key))["schema_version"] == 3
     finally:
         client.delete(key, v1_key)
         client.close()

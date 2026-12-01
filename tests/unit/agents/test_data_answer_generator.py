@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 from __future__ import annotations
 
 import json
@@ -23,6 +24,11 @@ def test_data_answer_requires_exact_inline_d_citation() -> None:
     result = validate_data_citations(evidence_ids=["D1"], draft=draft)
     assert result.validation_passed is True
     assert result.normalized_citations == ["[D1]"]
+
+
+def test_sku_suffix_is_not_a_bare_evidence_reference() -> None:
+    draft = DataAnswerDraft(answer="Delta Drive (DRIVE-D1) has 55 units.[D1]", citations=["[D1]"])
+    assert validate_data_citations(evidence_ids=["D1"], draft=draft).validation_passed
 
 
 @pytest.mark.parametrize(

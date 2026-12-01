@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Request-bound provider egress governance for the formal runtime only."""
 
 from __future__ import annotations
@@ -364,15 +365,25 @@ class GovernedChatCompletionClient:
         self._classification = classification
 
     async def complete_chat(
-        self, *, messages: list[dict[str, object]], response_format: dict[str, str]
+        self,
+        *,
+        messages: list[dict[str, object]],
+        response_format: dict[str, str],
+        max_tokens: int | None = None,
     ) -> dict[str, Any]:
         payload = {"messages": messages, "response_format": response_format}
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
 
         async def transport(sanitized: Any) -> dict[str, Any]:
             assert isinstance(sanitized, dict)
-            return await self._client.complete_chat(
-                messages=sanitized["messages"], response_format=sanitized["response_format"]
-            )
+            completion = {
+                "messages": sanitized["messages"],
+                "response_format": sanitized["response_format"],
+            }
+            if "max_tokens" in sanitized:
+                completion["max_tokens"] = sanitized["max_tokens"]
+            return await self._client.complete_chat(**completion)
 
         return await self._governance.call(
             stage=self._stage,

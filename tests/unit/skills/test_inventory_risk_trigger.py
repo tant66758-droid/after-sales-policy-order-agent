@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline contracts for the bounded inventory-risk mixed Skill."""
 
 from __future__ import annotations
@@ -141,6 +142,15 @@ def make_skill(
 def test_inventory_topics_apply(query: str) -> None:
     skill, _, _, _ = make_skill()
     assert skill.is_applicable(query, mixed()) is True
+
+
+def test_chinese_inventory_question_matches_chinese_router_subqueries() -> None:
+    skill, _, _, _ = make_skill()
+    assert skill.is_applicable(
+        "哪些产品低于安全库存？结合补货政策给出建议。",  # noqa: RUF001
+        mixed("查询低于安全库存的产品", "查阅补货政策"),
+    )
+    assert not skill.is_applicable("分析客户投诉和售后政策", mixed("查询投诉记录", "查阅售后政策"))
 
 
 @pytest.mark.parametrize("query", ["Supplier performance and procurement policy", "hello"])

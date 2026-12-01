@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Production composition root for one fully configured formal runtime."""
 
 from __future__ import annotations
@@ -47,7 +48,12 @@ from decision_agent.application.runtime import (
 )
 from decision_agent.config import Settings
 from decision_agent.config.settings import Environment
+from decision_agent.context.models import ContextItem, ContextKind
 from decision_agent.coordination.factory import build_default_coordinator
+from decision_agent.data.order_status import (
+    OrderStatusReader,
+    SQLAlchemyOrderStatusReader,
+)
 from decision_agent.mcp_client.enterprise_data_client import EnterpriseDataMCPClient
 from decision_agent.memory.models import SessionMemoryPolicy
 from decision_agent.memory.redis_store import RedisSessionMemoryStore
@@ -64,6 +70,7 @@ from decision_agent.retrieval.factory import (
     EnterpriseRetrievalRuntime,
     build_production_retrieval_runtime,
 )
+from decision_agent.routing.prompt import ROUTER_SYSTEM_PROMPT
 from decision_agent.routing.request_router import (
     OpenAICompatibleRequestRouter,
     RequestRouter,
@@ -199,11 +206,9 @@ async def _build_configured_runtime(
     governed_providers = ConfiguredProviderAdapters(
         router=cast(
             RequestRouter,
-            GovernedProviderRole(
+            _GovernedRouter(
                 provider=providers.router,
                 governance=provider_governance,
-                stage=ProviderStage.ROUTING,
-                classification=DataClassification.INTERNAL,
             ),
         ),
         native_model=providers.native_model,
@@ -300,12 +305,17 @@ async def _build_configured_runtime(
         dependencies.enterprise_data_client_factory,
         settings,
     )
+    order_status_reader: OrderStatusReader = SQLAlchemyOrderStatusReader.from_settings(settings)
+    close_order_status_reader = getattr(order_status_reader, "close", None)
+    if callable(close_order_status_reader):
+        stack.callback(close_order_status_reader)
     async with enterprise_data_client_factory():
         pass
     data_tool = DataAgentTool(
         planner=governed_providers.data_query_planner,
         enterprise_data_client_factory=enterprise_data_client_factory,
         answer_generator=governed_providers.data_answer_generator,
+        order_status_reader=order_status_reader,
     )
 
     governed_native_model = GovernedNativeToolCallingModel(
@@ -396,8 +406,10 @@ async def _build_memory_configuration(
     if settings.memory_summary_enabled:
         summarizer = ProviderRollingSummarizer(provider=providers.native_model)
         summary_policy = RollingSummaryPolicy(
-            trigger_turns=settings.memory_summary_trigger_turns,
+            trigger_tokens=settings.memory_summary_trigger_tokens,
             retain_recent_turns=settings.memory_summary_retain_recent_turns,
+            max_source_tokens=settings.memory_summary_max_source_tokens,
+            max_summary_tokens=settings.memory_summary_max_summary_tokens,
             max_source_chars=settings.memory_summary_max_source_chars,
             max_summary_chars=settings.memory_summary_max_summary_chars,
         )
@@ -425,6 +437,65 @@ async def _build_memory_configuration(
         summarizer=summarizer,
         summary_policy=summary_policy,
     )
+
+
+class _GovernedRouter:
+    """Govern the selected user text and memory while keeping trace and provenance local."""
+
+    def __init__(self, *, provider: RequestRouter, governance: ProviderGovernance) -> None:
+        self._provider = provider
+        self._governance = governance
+
+    def __getattr__(self, name: str):
+        method = getattr(self._provider, name)
+        if name not in {"route", "route_with_context", "route_with_trace"}:
+            return method
+
+        async def route(*, user_query: str, **kwargs: object):
+            selected = kwargs.get("selected_items")
+            payload = {"user_query": user_query}
+            if selected is not None:
+                if not isinstance(selected, tuple) or not all(
+                    isinstance(item, ContextItem) for item in selected
+                ):
+                    raise ProviderPolicyError("provider_projection_failed")
+                users = [item.content for item in selected if item.kind is ContextKind.USER_REQUEST]
+                systems = [
+                    item.content for item in selected if item.kind is ContextKind.SYSTEM_INSTRUCTION
+                ]
+                memories = [
+                    item.content
+                    for item in selected
+                    if item.kind is ContextKind.CONVERSATION_MEMORY
+                ]
+                if users != [user_query] or systems != [ROUTER_SYSTEM_PROMPT] or len(memories) > 1:
+                    raise ProviderPolicyError("provider_projection_failed")
+                if memories:
+                    payload["memory"] = memories[0]
+
+            async def call(sanitized: dict[str, str]):
+                if selected is not None:
+                    contents = {ContextKind.USER_REQUEST: sanitized["user_query"]}
+                    if "memory" in sanitized:
+                        contents[ContextKind.CONVERSATION_MEMORY] = sanitized["memory"]
+                    kwargs["selected_items"] = tuple(
+                        item.model_copy(update={"content": contents[item.kind]})
+                        if item.kind in contents
+                        else item
+                        for item in selected
+                        if item.kind is ContextKind.SYSTEM_INSTRUCTION or item.kind in contents
+                    )
+                return await method(user_query=sanitized["user_query"], **kwargs)
+
+            return await self._governance.call(
+                stage=ProviderStage.ROUTING,
+                payload=payload,
+                classification=DataClassification.INTERNAL,
+                evidence_count=0,
+                transport=call,
+            )
+
+        return route
 
 
 def _provider_role_projector(

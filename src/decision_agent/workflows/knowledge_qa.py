@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """The fixed retrieval, selection, review, and answer-generation QA workflow."""
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from decision_agent.agents.evidence_selector import (
 )
 from decision_agent.agents.grounded_answer import AnswerDraft, AnswerGenerator
 from decision_agent.domain import ErrorRecord
+from decision_agent.domain.abstention import KNOWLEDGE_ABSTENTION
 from decision_agent.observability.execution import (
     TraceSpanRecorder,
     complete_recorded_span,
@@ -59,6 +61,8 @@ class KnowledgeQAState(BaseModel):
     request_id: UUID = Field(default_factory=uuid4)
     user_query: str = Field(min_length=1)
     retrieval_evidence: tuple[EvidenceItem, ...] = ()
+    # Parent originals for cited-source display when the prompt budget shortened a chunk.
+    full_parent_text: dict[str, str] = Field(default_factory=dict, repr=False)
     evidence_context: str = ""
     selected_evidence: tuple[EvidenceItem, ...] = ()
     selected_evidence_context: str = ""
@@ -220,8 +224,21 @@ def build_knowledge_qa_graph(
                 return _failed_update(
                     "citation_scope_violation", "Knowledge citations exceeded the authorized scope."
                 )
+            shortened = {
+                (item.document_id, item.parent_id) for item in evidence_items if item.truncated
+            }
+            full_parent_text = (
+                {
+                    parent.parent_id: parent.parent_content
+                    for parent in result.expanded_parent_results
+                    if (parent.document_id, parent.parent_id) in shortened
+                }
+                if shortened
+                else {}
+            )
             return {
                 "retrieval_evidence": evidence_items,
+                "full_parent_text": full_parent_text,
                 "evidence_context": result.evidence_context.rendered_context,
             }
         except Exception:  # Boundary: external retrieval failures are converted to a safe state.
@@ -448,7 +465,7 @@ def build_knowledge_qa_graph(
             return {}
         if state.answerability is Answerability.UNANSWERABLE:
             return {
-                "answer": _unanswerable_answer(state.user_query),
+                "answer": KNOWLEDGE_ABSTENTION.for_query(state.user_query),
                 "citations": [],
             }
         if state.answerability is not Answerability.ANSWERABLE:
@@ -649,8 +666,3 @@ def _empty_evidence_decision(user_query: str) -> tuple[str, str]:
         "evidence that directly supports the requested information",
         "No selected Evidence directly supports the requested information.",
     )
-
-
-def _unanswerable_answer(user_query: str) -> str:
-    del user_query
-    return "The available Evidence is insufficient to determine the answer."

@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Serve the local Web workspace with a localhost-only, fixed-scope identity adapter."""
 
 from __future__ import annotations
@@ -16,12 +17,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=("Run the Agent Web workspace on 127.0.0.1 with the frozen local scopes.")
     )
-    parser.add_argument("case", choices=[case.value for case in DemoCase])
+    parser.add_argument(
+        "case",
+        nargs="?",
+        choices=[case.value for case in DemoCase],
+        type=DemoCase,
+        help="Limit the workspace to one case (default: knowledge, data and mixed together).",
+    )
     parser.add_argument("--port", type=int, default=8000)
     arguments = parser.parse_args()
     repository_root = Path(__file__).resolve().parents[1]
     app = create_local_demo_app(
-        case=DemoCase(arguments.case),
+        case=arguments.case,
         settings=Settings(),
         repository_root=repository_root,
     )

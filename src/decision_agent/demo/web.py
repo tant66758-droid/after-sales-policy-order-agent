@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Localhost-only identity adapter and app factory for the Web workspace."""
 
 from __future__ import annotations
@@ -18,20 +19,21 @@ from decision_agent.demo.local import (
 from decision_agent.security import SecurityAuthorizationError, SecurityContext, SecurityErrorCode
 
 _LOOPBACK_CLIENTS = frozenset({"127.0.0.1", "::1"})
+_WORKSPACE_CASES = (DemoCase.KNOWLEDGE, DemoCase.DATA, DemoCase.MIXED)
 
 
 class LocalDemoSecurityContextResolver:
-    """Grant one selected frozen Demo case to requests originating on loopback."""
+    """Grant the local workspace routes, or one explicitly selected demo case."""
 
-    def __init__(self, case: DemoCase) -> None:
-        self._case = case
+    def __init__(self, case: DemoCase | None = None) -> None:
+        self._cases = _WORKSPACE_CASES if case is None else (case,)
 
     def resolve(self, *, request: Request, request_id: str) -> SecurityContext:
         client = request.client
         if client is None or client.host not in _LOOPBACK_CLIENTS:
             raise SecurityAuthorizationError(SecurityErrorCode.UNAUTHENTICATED)
         return build_demo_security_context(
-            (self._case,),
+            self._cases,
             request_id=request_id,
             trace_id=f"local-web-demo-{uuid4().hex}",
             include_session_scope=True,
@@ -40,7 +42,7 @@ class LocalDemoSecurityContextResolver:
 
 def create_local_demo_app(
     *,
-    case: DemoCase,
+    case: DemoCase | None = None,
     settings: Settings,
     repository_root: Path,
 ) -> FastAPI:

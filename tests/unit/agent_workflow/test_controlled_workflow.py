@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Deterministic M8B-1 controlled-workflow tests with no external dependencies."""
 
 from __future__ import annotations
@@ -28,7 +29,13 @@ from decision_agent.agent_workflow.validation import PlanValidator
 from decision_agent.context import RequestContextRuntime
 from decision_agent.coordination.coordinator import Coordinator
 from decision_agent.coordination.models import CoordinatorStatus, SkillResult, SkillStatus
+from decision_agent.demo.local import DemoCase, build_demo_security_context
 from decision_agent.routing.models import RequestRoute, RouterDecision
+from decision_agent.security import (
+    DefaultDenyAuthorizationPolicy,
+    SecurityContext,
+    SecurityErrorCode,
+)
 from decision_agent.skills.contracts import SkillDefinition
 from decision_agent.skills.registry import SkillRegistry
 
@@ -564,6 +571,50 @@ async def test_coordinator_defaults_to_existing_mixed_path_and_injected_workflow
     assert controlled_result.status is CoordinatorStatus.COMPLETED
     assert controlled_router.calls == planner.calls == reviewer.calls == controlled_skill.calls == 1
     assert controlled_result.answer == controlled_skill._result.answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_inventory_policy", [True, False])
+async def test_mixed_uses_its_own_policy_within_combined_web_grants(
+    has_inventory_policy: bool,
+) -> None:
+    class CapturingSkill(TraceAwareFakeSkill):
+        async def execute_with_trace(self, **kwargs: object) -> SkillResult:
+            scoped = kwargs["security_context"]
+            assert isinstance(scoped, SecurityContext) and scoped.knowledge_scope is not None
+            assert scoped.knowledge_scope.allowed_document_ids == {"DOC-INV-001"}
+            return await super().execute_with_trace(**kwargs)
+
+    request_id = "unified-demo"
+    context = build_demo_security_context(
+        (DemoCase.KNOWLEDGE, DemoCase.DATA, DemoCase.MIXED), request_id=request_id, trace_id="trace"
+    )
+    assert context.knowledge_scope is not None
+    original_ids = context.knowledge_scope.allowed_document_ids
+    assert "DOC-CS-001" in original_ids
+    if not has_inventory_policy:
+        scope = context.knowledge_scope.model_copy(
+            update={"allowed_document_ids": original_ids - {"DOC-INV-001"}}
+        )
+        context = context.model_copy(update={"knowledge_scope": scope})
+    skill = CapturingSkill()
+    controlled, planner, _, _ = workflow(skill=skill)
+    result = await Coordinator(
+        router=FakeRouter(mixed_decision()),
+        registry=registry_with(skill),
+        controlled_workflow=controlled,
+    ).execute(
+        user_query="inventory risk",
+        request_id=request_id,
+        security_context=context,
+        authorization_policy=DefaultDenyAuthorizationPolicy(),
+    )
+    if has_inventory_policy:
+        assert result.status is CoordinatorStatus.COMPLETED and skill.trace_calls == 1
+        assert context.knowledge_scope.allowed_document_ids == original_ids
+    else:
+        assert result.error_code == SecurityErrorCode.KNOWLEDGE_SCOPE_VIOLATION.value
+        assert planner.calls == skill.calls == 0
 
 
 @pytest.mark.asyncio

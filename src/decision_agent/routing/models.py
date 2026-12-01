@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Strict public contracts for classifying one enterprise request."""
 
 from __future__ import annotations
@@ -16,6 +17,14 @@ class RequestRoute(StrEnum):
     UNSUPPORTED = "unsupported"
 
 
+class GuidanceKind(StrEnum):
+    GREETING = "greeting"
+    THANKS = "thanks"
+    HELP = "help"
+    READ_ONLY = "read_only"
+    OUT_OF_SCOPE = "out_of_scope"
+
+
 class RouterDecision(BaseModel):
     """Untrusted structured router output with no executable-tool fields."""
 
@@ -28,6 +37,7 @@ class RouterDecision(BaseModel):
     data_subquery: str | None = Field(default=None, max_length=2_000)
     missing_information: str | None = Field(default=None, max_length=600)
     confidence: float = Field(ge=0, le=1)
+    guidance_kind: GuidanceKind | None = None
 
     @field_validator(
         "normalized_query",
@@ -49,6 +59,8 @@ class RouterDecision(BaseModel):
     @model_validator(mode="after")
     def validate_route_contract(self) -> RouterDecision:
         """Require only the subqueries relevant to the selected route."""
+        if self.guidance_kind is not None and self.route is not RequestRoute.UNSUPPORTED:
+            raise ValueError("guidance is only valid for unsupported requests")
         if self.route is RequestRoute.KNOWLEDGE:
             if self.knowledge_subquery is None or self.data_subquery is not None:
                 raise ValueError("knowledge requires only knowledge_subquery")

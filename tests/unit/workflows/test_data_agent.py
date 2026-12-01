@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Lifecycle, request isolation, and safety tests for the Data Agent workflow."""
 
 from __future__ import annotations
@@ -23,7 +24,12 @@ from decision_agent.mcp_client.contracts import (
 from decision_agent.mcp_client.errors import EnterpriseDataMCPError
 from decision_agent.observability import TraceCollector, TraceContext, TraceExecution
 from decision_agent.security import DataScope
-from decision_agent.workflows.data_agent import DataAgentState, DataAgentStatus, run_data_agent
+from decision_agent.workflows.data_agent import (
+    DataAgentState,
+    DataAgentStatus,
+    ScopedEnterpriseDataClient,
+    run_data_agent,
+)
 
 
 class StubPlanner:
@@ -301,6 +307,9 @@ async def test_non_query_plans_short_circuit_sql_and_generator(status: str) -> N
         generator=generator,
     )
     assert state.status in (DataAgentStatus.NEEDS_CLARIFICATION, DataAgentStatus.UNSUPPORTED)
+    if status == "unsupported":
+        assert state.answer == "The authorized data is insufficient to determine the answer."
+        assert state.citations == []
     assert service.query_calls == generator.calls == 0
 
 
@@ -597,3 +606,37 @@ def test_run_data_agent_accepts_factory_without_a_graph_or_client_argument() -> 
 
 def test_production_workflow_has_no_direct_safe_query_service_dependency() -> None:
     assert "SafeQueryService" not in data_agent_workflow.__dict__
+
+
+@pytest.mark.asyncio
+async def test_generic_sql_scope_cannot_access_order_tables_even_when_granted() -> None:
+    class OrderTableClient:
+        query_calls = 0
+
+        async def get_enterprise_schema(self):  # type: ignore[no-untyped-def]
+            return EnterpriseSchema(tables={"sales_orders": ["order_number", "owner_subject_id"]})
+
+        async def get_business_definitions(self):  # type: ignore[no-untyped-def]
+            return BusinessDefinitions(definitions={})
+
+        async def execute_safe_query(self, sql: str):  # type: ignore[no-untyped-def]
+            self.query_calls += 1
+            return MCPQueryResult(row_count=0, truncated=False, elapsed_ms=0)
+
+    client = OrderTableClient()
+    scoped = ScopedEnterpriseDataClient(
+        client=client,
+        scope=DataScope(
+            tenant_id="tenant-a",
+            allowed_domains=frozenset({"enterprise_operations"}),
+            allowed_resources=frozenset({"sales_orders"}),
+            allowed_query_capabilities=frozenset({"read"}),
+        ),
+    )
+
+    with pytest.raises(EnterpriseDataMCPError):
+        await scoped.get_enterprise_schema()
+    denied = await scoped.execute_safe_query("SELECT order_number FROM sales_orders")
+
+    assert denied.error_code == "data_scope_violation"
+    assert client.query_calls == 0

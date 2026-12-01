@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Offline contract tests for the injected-client Redis session-memory store."""
 
 from __future__ import annotations
@@ -129,6 +130,7 @@ def test_read_missing_returns_empty_without_writing(
         "version": 0,
         "turns": (),
         "summary": None,
+        "active_order_number": None,
         "expires_at": None,
     }
     assert client.set_calls == client.delete_calls == 0
@@ -151,6 +153,23 @@ def test_append_round_trips_version_turn_and_ttl(
     assert reread.turns == (_turn(),)
     assert reread.expires_at == datetime(2026, 7, 24, 0, 1, 30, tzinfo=UTC)
     assert client.values[store._key("session-A")][1] == 90
+
+
+def test_v2_snapshot_remains_readable_without_structured_order_reference(
+    store: RedisSessionMemoryStore, client: FakeRedisClient
+) -> None:
+    client.values[store._key("session-A")] = (
+        b'{"schema_version":2,"session_id":"session-A","version":1,"summary":null,'
+        b'"turns":[{"session_id":"session-A","turn_id":"turn-1",'
+        b'"request_id":"request-1","user_text":"old question",'
+        b'"assistant_text":"old answer","created_at":"2026-07-24T00:00:00+00:00"}]}',
+        90,
+    )
+
+    snapshot = store.read("session-A")
+
+    assert snapshot.active_order_number is None
+    assert snapshot.turns[0].active_order_number is None
 
 
 def test_identical_retry_is_noop_even_with_stale_expected_version(

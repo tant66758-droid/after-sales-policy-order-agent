@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Synchronous Redis-backed implementation of the session-memory protocol."""
 
 from __future__ import annotations
@@ -107,6 +108,7 @@ class RedisSessionMemoryStore:
                         version=snapshot.version + 1,
                         turns=(*snapshot.turns, turn)[-self._policy.max_turns :],
                         summary=snapshot.summary,
+                        active_order_number=turn.active_order_number,
                         expires_at=self._now() + timedelta(seconds=self._policy.ttl_seconds),
                     )
                     pipe.multi()
@@ -203,6 +205,7 @@ class RedisSessionMemoryStore:
                         version=snapshot.version + 1,
                         turns=snapshot.turns[len(compacted_turn_ids) :],
                         summary=summary,
+                        active_order_number=snapshot.active_order_number,
                         expires_at=self._now() + timedelta(seconds=self._policy.ttl_seconds),
                     )
                     pipe.multi()

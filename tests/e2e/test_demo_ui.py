@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Browser-facing HTTP acceptance for the Module 7 demonstration surface."""
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from decision_agent.application.configured_runtime import (
 )
 from decision_agent.config import Environment, Settings
 from decision_agent.context.models import ContextItem
+from decision_agent.demo.web import LocalDemoSecurityContextResolver
 from decision_agent.retrieval.evidence_context import (
     EvidenceContext,
     EvidenceItem,
@@ -60,7 +62,7 @@ def _evidence_context() -> EvidenceContext:
     child = MatchedChild(
         child_id="CHILD-1",
         parent_id="PARENT-1",
-        document_id="DOC-1",
+        document_id="DOC-CS-001",
         content=content,
         upstream_rank=1,
     )
@@ -68,7 +70,7 @@ def _evidence_context() -> EvidenceContext:
         evidence_id="E1",
         final_rank=1,
         parent_id="PARENT-1",
-        document_id="DOC-1",
+        document_id="DOC-CS-001",
         content=content,
         original_content_length=len(content),
         included_content_length=len(content),
@@ -80,7 +82,7 @@ def _evidence_context() -> EvidenceContext:
     reference = EvidenceReference(
         evidence_id="E1",
         parent_id="PARENT-1",
-        document_id="DOC-1",
+        document_id="DOC-CS-001",
         source="policies/warranty.md",
         start_offset=0,
         end_offset=len(content),
@@ -182,7 +184,8 @@ class _KnowledgePipeline:
     def __init__(self) -> None:
         self.queries: list[str] = []
 
-    async def retrieve(self, query: str) -> object:
+    async def retrieve(self, query: str, *, allowed_document_ids: frozenset[str]) -> object:
+        assert "DOC-CS-001" in allowed_document_ids
         self.queries.append(query)
         return SimpleNamespace(evidence_context=_evidence_context())
 
@@ -331,10 +334,11 @@ def test_demo_ui_and_formal_runtime_share_one_successful_application() -> None:
     app = create_bootstrapped_app(
         settings,
         create_configured_runtime_builder(settings, boundaries.dependencies()),
+        security_context_resolver=LocalDemoSecurityContextResolver(),
     )
 
     assert boundaries.provider_calls == boundaries.knowledge_calls == 0
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         root = client.get("/")
         styles = client.get("/assets/styles.css")
         script = client.get("/assets/app.js")
@@ -361,6 +365,16 @@ def test_demo_ui_and_formal_runtime_share_one_successful_application() -> None:
         assert response.status_code == 200
         response_body = response.json()
         trace = response_body.pop("trace")
+        assert response_body.pop("evidence") == [
+            {
+                "citation": "[E1]",
+                "source_type": "knowledge",
+                "document_id": "DOC-CS-001",
+                "parent_id": "PARENT-1",
+                "content": "Product A battery warranty is twelve months.",
+                "display_truncated": False,
+            }
+        ]
         assert response_body == {
             "request_id": "module-7-success",
             "status": "completed",
@@ -450,9 +464,10 @@ def test_demo_ui_formal_request_preserves_unsupported_as_a_non_failure() -> None
     app = create_bootstrapped_app(
         settings,
         create_configured_runtime_builder(settings, boundaries.dependencies()),
+        security_context_resolver=LocalDemoSecurityContextResolver(),
     )
 
-    with TestClient(app) as client:
+    with TestClient(app, client=("127.0.0.1", 50000)) as client:
         response = client.post(
             "/api/v1/agent/execute",
             json={
@@ -465,12 +480,13 @@ def test_demo_ui_formal_request_preserves_unsupported_as_a_non_failure() -> None
     assert response.status_code == 200
     response_body = response.json()
     trace = response_body.pop("trace")
+    guidance = response_body.pop("answer")
+    assert "For example" in guidance and "inventory policy" in guidance
     assert response_body == {
         "request_id": "module-7-unsupported",
         "status": "unsupported",
         "route": "unsupported",
         "skill": None,
-        "answer": None,
         "citations": [],
         "error_code": None,
         "memory_context_status": "empty",

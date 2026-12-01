@@ -1,3 +1,4 @@
+-- Modified by tant66758-droid for the after-sales policy and order agent.
 SET NAMES utf8mb4;
 USE enterprise_operations;
 
@@ -17,17 +18,46 @@ INSERT INTO suppliers (supplier_id, supplier_name, status) VALUES
     ('S300', 'Changjiang Industries', 'active'),
     ('S400', 'Dongfang Components', 'active');
 
-INSERT INTO sales_orders (sales_order_id, order_number, order_date, status) VALUES
-    ('SO1001', 'SO-2026-0401', '2026-04-05', 'confirmed'),
-    ('SO1002', 'SO-2026-0402', '2026-04-22', 'shipped'),
-    ('SO1003', 'SO-2026-0501', '2026-05-03', 'completed'),
-    ('SO1004', 'SO-2026-0502', '2026-05-10', 'confirmed'),
-    ('SO1005', 'SO-2026-0503', '2026-05-20', 'cancelled'),
-    ('SO1006', 'SO-2026-0504', '2026-05-25', 'shipped'),
-    ('SO1007', 'SO-2026-0601', '2026-06-02', 'completed'),
-    ('SO1008', 'SO-2026-0602', '2026-06-10', 'confirmed'),
-    ('SO1009', 'SO-2026-0603', '2026-06-18', 'shipped'),
-    ('SO1010', 'SO-2026-0604', '2026-06-24', 'cancelled');
+INSERT INTO sales_orders (
+    sales_order_id, tenant_id, owner_subject_id, order_number, order_date, status
+) VALUES
+    ('SO1001', 'local-demo-tenant', 'local-demo-principal', 'SO-2026-0401', '2026-04-05', 'confirmed'),
+    ('SO1002', 'tenant-a', 'customer-alice', 'SO-2026-0402', '2026-04-22', 'shipped'),
+    ('SO1003', 'tenant-a', 'customer-alice', 'SO-2026-0501', '2026-05-03', 'completed'),
+    ('SO1004', 'tenant-b', 'customer-bob', 'SO-2026-0502', '2026-05-10', 'confirmed'),
+    ('SO1005', 'local-demo-tenant', 'local-demo-principal', 'SO-2026-0503', '2026-05-20', 'cancelled'),
+    ('SO1006', 'tenant-a', 'customer-alice', 'SO-2026-0504', '2026-05-25', 'shipped'),
+    ('SO1007', 'tenant-b', 'customer-bob', 'SO-2026-0601', '2026-06-02', 'completed'),
+    ('SO1008', 'local-demo-tenant', 'local-demo-principal', 'SO-2026-0602', '2026-06-10', 'confirmed'),
+    ('SO1009', 'tenant-a', 'customer-alice', 'SO-2026-0603', '2026-06-18', 'shipped'),
+    ('SO1010', 'tenant-b', 'customer-bob', 'SO-2026-0604', '2026-06-24', 'cancelled');
+
+INSERT INTO sales_order_status_history (
+    sales_order_id, status_type, status, changed_at
+) VALUES
+    ('SO1001', 'fulfillment', 'confirmed', '2026-04-05 09:00:00'),
+    ('SO1001', 'fulfillment', 'shipped', '2026-04-07 14:30:00'),
+    ('SO1001', 'refund', 'none', '2026-04-05 09:00:00'),
+    ('SO1002', 'fulfillment', 'confirmed', '2026-04-22 10:00:00'),
+    ('SO1002', 'fulfillment', 'shipped', '2026-04-24 16:00:00'),
+    ('SO1002', 'refund', 'requested', '2026-05-02 11:00:00'),
+    ('SO1002', 'refund', 'reviewing', '2026-05-03 08:30:00'),
+    ('SO1003', 'fulfillment', 'delivered', '2026-05-08 13:00:00'),
+    ('SO1003', 'refund', 'refunded', '2026-05-10 17:00:00'),
+    ('SO1004', 'fulfillment', 'processing', '2026-05-10 09:15:00'),
+    ('SO1004', 'refund', 'none', '2026-05-10 09:15:00'),
+    ('SO1005', 'fulfillment', 'cancelled', '2026-05-20 12:00:00'),
+    ('SO1005', 'refund', 'none', '2026-05-20 12:00:00'),
+    ('SO1006', 'fulfillment', 'shipped', '2026-05-26 15:00:00'),
+    ('SO1006', 'refund', 'requested', '2026-05-29 10:00:00'),
+    ('SO1007', 'fulfillment', 'delivered', '2026-06-06 14:00:00'),
+    ('SO1007', 'refund', 'rejected', '2026-06-12 16:30:00'),
+    ('SO1008', 'fulfillment', 'confirmed', '2026-06-10 11:00:00'),
+    ('SO1008', 'refund', 'none', '2026-06-10 11:00:00'),
+    ('SO1009', 'fulfillment', 'shipped', '2026-06-20 10:00:00'),
+    ('SO1009', 'refund', 'none', '2026-06-18 08:00:00'),
+    ('SO1010', 'fulfillment', 'cancelled', '2026-06-24 17:00:00'),
+    ('SO1010', 'refund', 'none', '2026-06-24 17:00:00');
 
 INSERT INTO sales_order_items (sales_order_item_id, sales_order_id, product_id, quantity, unit_price) VALUES
     ('SOI1001', 'SO1001', 'P100', 80, 100.00),

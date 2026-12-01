@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """AST-backed, allowlisted SQL validation for the enterprise operations schema."""
 
 from __future__ import annotations
@@ -13,7 +14,18 @@ BUSINESS_TABLE_COLUMNS: dict[str, frozenset[str]] = {
         {"product_id", "sku", "product_name", "category", "status", "safety_stock"}
     ),
     "suppliers": frozenset({"supplier_id", "supplier_name", "status"}),
-    "sales_orders": frozenset({"sales_order_id", "order_number", "order_date", "status"}),
+    "sales_orders": frozenset(
+        {"sales_order_id", "tenant_id", "owner_subject_id", "order_number", "order_date", "status"}
+    ),
+    "sales_order_status_history": frozenset(
+        {
+            "sales_order_status_history_id",
+            "sales_order_id",
+            "status_type",
+            "status",
+            "changed_at",
+        }
+    ),
     "sales_order_items": frozenset(
         {"sales_order_item_id", "sales_order_id", "product_id", "quantity", "unit_price"}
     ),

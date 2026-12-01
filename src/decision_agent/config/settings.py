@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Environment-backed settings with no client initialization side effects."""
 
 from __future__ import annotations
@@ -8,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _EMBEDDING_MODEL_REVISION = "7999e1d3359715c523056ef9478215996d62a620"
@@ -76,6 +77,23 @@ class Settings(BaseSettings):
     hnsw_ef_construction: int = Field(default=200, gt=0)
     hnsw_ef_search: int = Field(default=64, gt=0)
     milvus_timeout_seconds: float = Field(default=10.0, gt=0)
+    retrieval_provider: Literal["local", "dashscope"] = "local"
+    dashscope_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "DECISION_AGENT_DASHSCOPE_API_KEY", "DASHSCOPE_API_KEY", "dashscope_api_key"
+        ),
+    )
+    dashscope_base_url: str = Field(
+        default="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        validation_alias=AliasChoices(
+            "DECISION_AGENT_DASHSCOPE_BASE_URL", "DASHSCOPE_BASE_URL", "dashscope_base_url"
+        ),
+    )
+    dashscope_rerank_url: str = (
+        "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
+    )
+    dashscope_timeout_seconds: float = Field(default=30.0, gt=0)
     embedding_model_name: str = Field(default="BAAI/bge-small-zh-v1.5", min_length=1)
     embedding_model_revision: str | None = _EMBEDDING_MODEL_REVISION
     embedding_dimension: int = Field(default=512, gt=0)
@@ -122,8 +140,10 @@ class Settings(BaseSettings):
     memory_max_turns: int = Field(default=20, gt=0)
     memory_max_sessions: int = Field(default=1000, ge=1, le=100000)
     memory_summary_enabled: bool = False
-    memory_summary_trigger_turns: int = Field(default=6, gt=0)
+    memory_summary_trigger_tokens: int = Field(default=1_200, gt=0)
     memory_summary_retain_recent_turns: int = Field(default=2, gt=0)
+    memory_summary_max_source_tokens: int = Field(default=6_000, gt=0)
+    memory_summary_max_summary_tokens: int = Field(default=600, gt=0)
     memory_summary_max_source_chars: int = Field(default=8_000, gt=0)
     memory_summary_max_summary_chars: int = Field(default=2_000, gt=0)
     audit_mode: Literal["file", "stdout"] = "file"
@@ -137,6 +157,7 @@ class Settings(BaseSettings):
         "public_demo_origin",
         "public_demo_signing_secret",
         "milvus_token",
+        "dashscope_api_key",
         "embedding_cache_folder",
         "reranker_cache_folder",
         "db_unix_socket",
@@ -226,6 +247,19 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def validate_runtime_contract(self) -> Settings:
         """Fail fast on cross-field configuration contradictions only."""
+        if self.retrieval_provider == "dashscope":
+            if (
+                self.dashscope_api_key is None
+                or not self.dashscope_api_key.get_secret_value().strip()
+            ):
+                raise ValueError("DashScope retrieval requires dashscope_api_key")
+            for endpoint in (self.dashscope_base_url, self.dashscope_rerank_url):
+                self._validate_url_structure(endpoint, field_name="DashScope endpoint")
+                parsed = urlsplit(endpoint)
+                if parsed.scheme != "https" or parsed.query or parsed.fragment:
+                    raise ValueError(
+                        "DashScope endpoints must use HTTPS without a query or fragment"
+                    )
         llm_values = (self.llm_api_key, self.llm_base_url, self.llm_model_name)
         if any(value is not None for value in llm_values) and not all(
             value is not None for value in llm_values
@@ -240,10 +274,12 @@ class Settings(BaseSettings):
             raise ValueError("memory_redis_url is only valid in redis memory mode")
         if self.memory_summary_enabled and self.memory_mode == "disabled":
             raise ValueError("memory summary requires an enabled memory mode")
-        if self.memory_summary_retain_recent_turns >= self.memory_summary_trigger_turns:
-            raise ValueError("summary retained turns must be less than trigger turns")
-        if self.memory_summary_trigger_turns > self.memory_max_turns:
-            raise ValueError("summary trigger turns cannot exceed memory_max_turns")
+        if self.memory_summary_retain_recent_turns >= self.memory_max_turns:
+            raise ValueError("summary retained turns must be less than memory_max_turns")
+        if self.memory_summary_max_summary_tokens >= self.memory_summary_trigger_tokens:
+            raise ValueError("summary output token budget must be less than trigger token budget")
+        if self.memory_summary_max_summary_tokens >= self.memory_summary_max_source_tokens:
+            raise ValueError("summary output token budget must be less than source token budget")
         if self.deployment_mode == "public_demo":
             self._validate_public_demo()
         return self

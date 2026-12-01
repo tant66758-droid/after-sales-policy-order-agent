@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Executable single-domain Skill for enterprise document knowledge QA."""
 
 from __future__ import annotations
@@ -106,7 +107,11 @@ class EnterpriseKnowledgeQASkill:
             trace_parent_context=trace_parent_context,
             security_context=security_context,
         )
-        if result.status is SkillStatus.COMPLETED and result.answer is not None:
+        if (
+            result.status is SkillStatus.COMPLETED
+            and result.answer is not None
+            and result.citations
+        ):
             summary = context_runtime.verified_summary(
                 "knowledge-answer-summary", result.answer, source_item_ids=(instruction.item_id,)
             )
@@ -198,6 +203,7 @@ class EnterpriseKnowledgeQASkill:
             route=decision.route,
             answer=runtime_result.answer,
             citations=runtime_result.citations,
+            evidence=runtime_result.evidence,
             executed_steps=(*steps, "validate_selected_tool", "map_result"),
             selected_tool=runtime_result.selected_tool,
         )

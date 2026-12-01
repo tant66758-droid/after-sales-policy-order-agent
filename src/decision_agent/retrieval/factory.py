@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Factories that construct the fixed formal enterprise retrieval pipeline."""
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from pathlib import Path
 from typing import Protocol
 
 from decision_agent.config import Settings
+from decision_agent.retrieval.dashscope import DashScopeEmbeddingProvider, DashScopeReranker
 from decision_agent.retrieval.embeddings import SentenceTransformerEmbeddingProvider
 from decision_agent.retrieval.in_memory_store import InMemoryVectorStore
 from decision_agent.retrieval.milvus_store import MilvusVectorStore
@@ -131,13 +133,21 @@ def build_production_retrieval_runtime(
 
 def _default_production_retrieval_dependencies() -> ProductionRetrievalDependencies:
     return ProductionRetrievalDependencies(
-        embedding_provider_factory=SentenceTransformerEmbeddingProvider.from_settings,
+        embedding_provider_factory=_build_embedding_from_settings,
         reranker_factory=_build_reranker_from_settings,
         vector_store_factory=MilvusVectorStore.from_settings,
     )
 
 
+def _build_embedding_from_settings(settings: Settings) -> EmbeddingProvider:
+    if settings.retrieval_provider == "dashscope":
+        return DashScopeEmbeddingProvider(settings)
+    return SentenceTransformerEmbeddingProvider.from_settings(settings)
+
+
 def _build_reranker_from_settings(settings: Settings) -> Reranker:
+    if settings.retrieval_provider == "dashscope":
+        return DashScopeReranker(settings)
     return SentenceTransformerCrossEncoderReranker(
         model_name=settings.reranker_model_name,
         model_revision=settings.reranker_model_revision,

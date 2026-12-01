@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Unit coverage for the package-local Web workspace."""
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ def test_root_and_package_local_assets_are_served() -> None:
     assert styles.text
     assert styles.text.replace("\r\n", "\n") == expected_styles
     assert "<title>Enterprise Decision Agent</title>" in root.text
-    assert '<link rel="stylesheet" href="/assets/styles.css" />' in root.text
+    assert '<link rel="stylesheet" href="/assets/styles.css?v=2" />' in root.text
     assert "--brand:" in styles.text
     for selector in (
         ".app-header",
@@ -238,7 +239,7 @@ def test_script_has_stable_public_error_messages_and_complete_response_fields() 
         "data.skill",
         "data.error_code",
         "data.memory_context_status",
-        "renderTrace(data.trace)",
+        "renderTrace(data.trace, evidence)",
     ):
         assert token in script
 
@@ -248,10 +249,25 @@ def test_script_distinguishes_unsupported_from_execution_failure() -> None:
         script = client.get("/assets/app.js").text
 
     assert 'if (status === "unsupported")' in script
-    assert 'label: "Unsupported"' in script
-    assert 'message: "The Agent does not currently support this type of request."' in script
+    assert 'label: "Guidance"' in script
+    assert '"Try asking about an enterprise policy' in script
+    assert "data.answer ||" in script
     assert 'presentation.tone === "failed"' in script
     assert 'data.status === "unsupported"' in script
+
+
+def test_session_context_display_recognizes_the_formal_memory_states() -> None:
+    from decision_agent.application.models import MemoryContextStatus
+
+    with _client() as client:
+        script = client.get("/assets/app.js").text
+
+    renderer = script.split("function contextPresentation(status)", 1)[1].split(
+        "function skillPresentation(", 1
+    )[0]
+    for status in MemoryContextStatus:
+        assert f'"{status.value}"' in renderer
+    assert '"Included prior conversation"' in renderer
 
 
 def test_trace_renderer_uses_a_safe_allowlist_and_status_semantics() -> None:

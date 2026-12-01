@@ -1,5 +1,8 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 from __future__ import annotations
 
+# Full-width punctuation is intentional in Chinese conversation fixtures.
+# ruff: noqa: RUF001
 import asyncio
 from datetime import UTC, datetime, timedelta, timezone
 from threading import Barrier, Lock
@@ -27,11 +30,24 @@ from decision_agent.memory import (
     SessionMemoryCorruptionError,
     SessionMemorySnapshot,
     SessionMemoryUnavailableError,
+    SessionSummary,
     SessionTurn,
     SessionTurnConflictError,
     SessionVersionConflictError,
 )
 from decision_agent.routing.models import RequestRoute, RouterDecision
+from decision_agent.security import (
+    DataScope,
+    DefaultDenyAuthorizationPolicy,
+    DeterministicProviderRedactor,
+    InMemoryAuditSink,
+    OrderStatusScope,
+    ProviderGovernance,
+    ProviderPolicy,
+    SessionScope,
+    build_security_context,
+    make_test_principal,
+)
 from decision_agent.skills.registry import SkillRegistry
 
 pytestmark = pytest.mark.offline_integration
@@ -203,6 +219,94 @@ async def test_session_reads_once_and_passes_only_typed_projection() -> None:
     assert projection is not None
     assert "[historical-D12]" in projection.content and "[historical-E2]" in projection.content
     assert "[D12]" not in projection.content and "[E2]" not in projection.content
+
+
+@pytest.mark.asyncio
+async def test_session_order_reference_survives_memory_projection_and_compaction() -> None:
+    context = build_security_context(
+        principal=make_test_principal(
+            subject_id="customer-a",
+            tenant_id="tenant-a",
+            roles=frozenset({"order_reader"}),
+        ),
+        request_id="request-1",
+        trace_id="trace-1",
+        allowed_scenarios=frozenset({"data"}),
+        allowed_workflows=frozenset({"direct"}),
+        allowed_skills=frozenset({"enterprise-data-analysis"}),
+        allowed_tools=frozenset({"run_data_agent"}),
+        data_scope=DataScope(
+            tenant_id="tenant-a",
+            allowed_domains=frozenset({"enterprise_operations"}),
+            allowed_query_capabilities=frozenset({"read"}),
+        ),
+        order_status_scope=OrderStatusScope(tenant_id="tenant-a"),
+        session_scope=SessionScope(tenant_id="tenant-a", subject_id="customer-a"),
+    )
+    scoped_key = context.scoped_session_key("browser-session")
+    memory = InMemorySessionMemoryStore()
+    memory.append_turn(
+        SessionTurn(
+            session_id=scoped_key,
+            turn_id="old-turn",
+            request_id="old-request",
+            user_text="SO-2026-0401 发货了吗？",
+            assistant_text="该订单已发货。",
+            active_order_number="SO-2026-0401",
+            created_at=NOW,
+        ),
+        expected_version=0,
+    )
+    memory.append_turn(
+        SessionTurn(
+            session_id=scoped_key,
+            turn_id="recent-turn",
+            request_id="recent-request",
+            user_text="另一个问题",
+            assistant_text="另一个回答",
+            active_order_number="SO-2026-0401",
+            created_at=NOW,
+        ),
+        expected_version=1,
+    )
+    memory.compact(
+        SessionSummary(
+            session_id=scoped_key,
+            summary_id="summary-1",
+            source_version=2,
+            covered_turn_count=1,
+            covered_through_turn_id="old-turn",
+            summary_text="用户询问订单发货状态。",
+            created_at=NOW,
+        ),
+        ("old-turn",),
+        expected_version=2,
+    )
+    coordinator = _Coordinator(selected=True)
+
+    await FormalRequestExecutor(
+        coordinator=coordinator,
+        memory_store=memory,
+        memory_projector=ConversationMemoryProjector(),
+        authorization_policy=DefaultDenyAuthorizationPolicy(),
+        provider_governance=ProviderGovernance(
+            policy=ProviderPolicy.controlled_mixed(),
+            audit_sink=InMemoryAuditSink(),
+            redactor=DeterministicProviderRedactor(),
+        ),
+    ).execute(
+        FormalRequest(
+            request_id="request-1",
+            user_query="退款了吗？",
+            session_id="browser-session",
+            security_context=context,
+        )
+    )
+
+    passed_context = coordinator.calls[0]["security_context"]
+    assert passed_context.session_order_number == "SO-2026-0401"
+    assert passed_context.order_status_intent is True
+    assert memory.read(scoped_key).active_order_number == "SO-2026-0401"
 
 
 @pytest.mark.asyncio
@@ -612,7 +716,12 @@ def _summary_service(
         store=store,
         summarizer=summarizer,
         policy=RollingSummaryPolicy(
-            trigger_turns=3, retain_recent_turns=1, max_source_chars=1_000, max_summary_chars=100
+            trigger_tokens=100,
+            retain_recent_turns=1,
+            max_source_tokens=6_000,
+            max_summary_tokens=50,
+            max_source_chars=1_000,
+            max_summary_chars=100,
         ),
         clock=lambda: NOW,
     )

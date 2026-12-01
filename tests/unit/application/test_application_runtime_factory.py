@@ -1,3 +1,4 @@
+# Modified by tant66758-droid for the after-sales policy and order agent.
 """Unit coverage for explicit formal runtime composition."""
 
 from __future__ import annotations
@@ -167,8 +168,10 @@ def test_summary_service_reuses_the_executor_store(
 def test_summary_policy_is_used_without_invoking_the_summarizer() -> None:
     summarizer = _RecordingSummarizer()
     policy = RollingSummaryPolicy(
-        trigger_turns=4,
+        trigger_tokens=100,
         retain_recent_turns=1,
+        max_source_tokens=6_000,
+        max_summary_tokens=50,
         max_source_chars=300,
         max_summary_chars=60,
     )
