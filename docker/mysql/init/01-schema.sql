@@ -1,6 +1,6 @@
--- Modified by tant66758-droid for the after-sales policy and order agent.
 SET NAMES utf8mb4;
 USE enterprise_operations;
+-- Modified by tant66758-droid for the after-sales policy and order agent.
 
 CREATE TABLE products (
     product_id VARCHAR(20) PRIMARY KEY,

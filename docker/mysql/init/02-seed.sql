@@ -1,6 +1,6 @@
--- Modified by tant66758-droid for the after-sales policy and order agent.
 SET NAMES utf8mb4;
 USE enterprise_operations;
+-- Modified by tant66758-droid for the after-sales policy and order agent.
 
 INSERT INTO products (product_id, sku, product_name, category, status, safety_stock) VALUES
     ('P100', 'PUMP-A1', 'Aster Industrial Pump', 'Pumps', 'active', 50),
